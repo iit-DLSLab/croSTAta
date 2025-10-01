@@ -26,6 +26,13 @@ This repository contains the implementation code for **CroSTAta: Cross-State Tra
 └───predict.py : evaluation and inference script
 ```
 
+## Installation
+```
+git clone git@github.com:iit-DLSLab/croSTAta.git
+cd croSTAta/
+pip install -r requirements.txt
+```
+
 ## Data
 
 | Task Name | Dataset |
