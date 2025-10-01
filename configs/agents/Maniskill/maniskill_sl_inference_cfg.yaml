@@ -1,0 +1,66 @@
+# Supervised Learning configuration for Army policy
+seed: 42
+device: "cuda:0"
+# We omit training hp as this is used for inference
+
+agent_class: 'sl_agent.SL'
+# Policy name is read from the checkpoint
+policy:
+# You could provide args here setting `overwrite_policy_arguments=True` in `load()` method, but most likely you don't want that here: this is a config for a policy trained in supervised training (sl on a dataset) and executed on an env (maniskill), therefore, we can load the config used in training from checkpoint
+policy_kwargs:
+
+preprocessor_class: 'Maniskill_2_Agent'
+preprocessor_kwargs:
+  resize_images: !!seq [94, 94]
+  normalize_images: true
+  observation_modes:
+    state: min_max
+  action_modes:
+    action: min_max
+  # The simenv has no stats, but starting from a checkpoint (most likely) there are stats there.
+  # You can overwrite those with fixed stats here. In case no stats are provided (from a checkpoint or fixed here) default preprocessor's stats are used.
+  overwrite_stats: false
+  stats:
+  # Mapping for disentanglement from gym data to stats dictionary. This because we save the stats in the checkpoint and we want to be able to load&use them in a different simenv/dataset/whatever
+  data_key_map:
+    state: state
+    action: action
+
+# Environment configuration
+env_cfg:
+  obs_mode: "state+rgb"
+  control_mode: "pd_joint_delta_pos"
+  num_envs: null  # Will be set from args
+  render_mode: "rgb_array"
+  sensor_configs:
+    StackCube-v1:
+      base_camera:
+        width: 640
+        height: 480
+      hand_camera:
+        fov: 2.3707963267948966
+        pose: [0., -0.01, 0., 0.9848, 0., -0.1736, 0.]  # p=[0., -0.01, 0.], q=[0.9848, 0., -0.1736, 0.]
+        width: 640
+        height: 480
+    PegInsertionSide-v1:
+      base_camera:
+        fov: 1.1707963267948966
+        pose: [0.0000, -0.4000, 0.02500, 0.6980, 0.1133, -0.1133, 0.6980]  # p=[0.0000, -0.4000, 0.02500], q=[0.6980, 0.1133, -0.1133, 0.6980]
+        width: 640
+        height: 480
+      hand_camera:
+        fov: 2.3707963267948966
+        pose: [0., -0.01, 0., 0.9848, 0., -0.1736, 0.]  # p=[0., -0.01, 0.], q=[0.9848, 0., -0.1736, 0.]
+        width: 640
+        height: 480
+    TwoRobotStackCube-v1:
+      base_camera:
+        width: 640
+        height: 480
+    UnitreeG1TransportBox-v1:
+      base_camera:
+        width: 640
+        height: 480
+      head_camera:
+        width: 640
+        height: 480
