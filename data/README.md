@@ -10,8 +10,8 @@ from huggingface_hub import HfApi
 
 api = HfApi()
 api.create_repo(repo_id="<hf_user>/<hf_repo>", repo_type="dataset")
-api.create_tag(repo_id="<hf_user>/<hf_repo>", tag="v2.0", repo_type="dataset")
 api.upload_folder(folder_path="trajectories_converted", repo_id="<hf_user>/<hf_repo>", repo_type="dataset")
+api.create_tag(repo_id="<hf_user>/<hf_repo>", tag="v2.0", repo_type="dataset")
 ```
 
 ## Visualize

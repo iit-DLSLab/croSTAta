@@ -1,3 +1,4 @@
+import math
 from typing import Tuple
 
 import torch
@@ -37,7 +38,7 @@ class EncoderCNN(nn.Module):
         self.bn5 = nn.BatchNorm2d(512)
 
         # Adaptive pooling to get 4x4 patches
-        self.adaptive_pool = nn.AdaptiveAvgPool2d((4, 4))  # -> 4x4 = 16 patches
+        self.adaptive_pool = nn.AdaptiveAvgPool2d((int(math.sqrt(self.num_patches)), int(math.sqrt(self.num_patches))))  # -> 4x4 = 16 patches
 
         # Project to transformer dimension
         self.feature_proj = nn.Linear(512, d_model)
@@ -61,7 +62,7 @@ class EncoderCNN(nn.Module):
         x = F.relu(self.bn5(self.conv5(x)))
 
         # Ensure consistent spatial dimensions
-        x = F.interpolate(x, size=(4, 4), mode="bilinear", align_corners=False)  # (batch, 512, 4, 4)
+        x = F.interpolate(x, size=(int(math.sqrt(self.num_patches)), int(math.sqrt(self.num_patches))), mode="bilinear", align_corners=False)  # (batch, 512, 4, 4)
 
         # Flatten spatial dimensions for transformer
         x = x.flatten(2).transpose(1, 2)  # (batch_size, 16, 512)
@@ -126,6 +127,7 @@ class Decoder(nn.Module):
         sta_flag,
         sta_residual,
         sta_norm,
+        use_cross_attn,
     ):
         super().__init__()
         self.layers = nn.ModuleList(
@@ -142,6 +144,7 @@ class Decoder(nn.Module):
                     sta_residual=sta_residual,
                     sta_norm=sta_norm,
                     use_rmsnorm=use_rmsnorm,
+                    use_cross_attn=use_cross_attn,
                 )
                 for _ in range(n_decoder_layers)
             ]
@@ -187,23 +190,12 @@ class Decoder(nn.Module):
 
         # find the last non-zero position being the maximum token length in the batch as the remaining is padding, then trim both cache and mask and append the new mask to the cache
         if self.sa_flag and len(self_mask_sum_q):
-            self_q_len, self_kv_len = self_mask_cache.size(1) - torch.min(self_mask_sum_q), self_mask_cache.size(
-                2
-            ) - torch.min(
-                self_mask_sum_kv
-            )  # cache tokens length
-            unpadded_attn_cache.append(
-                tuple([self_qkv_cache[0][:, :, -self_q_len:]] + [c[:, :, -self_kv_len:] for c in self_qkv_cache[1:]])
-            )
+            self_q_len, self_kv_len = self_mask_cache.size(1) - torch.min(self_mask_sum_q), self_mask_cache.size(2) - torch.min(self_mask_sum_kv)  # cache tokens length
+            unpadded_attn_cache.append(tuple([self_qkv_cache[0][:, :, -self_q_len:]]+[c[:, :, -self_kv_len:] for c in self_qkv_cache[1:]]))
             unpadded_self_mask_cache = self_mask_cache[:, -self_q_len:, -self_kv_len:]
             # new self attn mask [(diagonals to attend the cached corresponding past joints), 1]
             # assert unpadded_self_mask_cache.size(2) % attn_mask[0].size(1) == 0, "The self-attention cache allegedly contains blocks of n_joints but is not divisible by n_joints (the attention diagonal breaks if this is not true)"
-            new_self_attn_mask = torch.zeros(
-                num_envs,
-                attn_mask[0].size(1),
-                unpadded_self_mask_cache.size(2) + attn_mask[0].size(2),
-                device=attn_mask[0].device,
-            )
+            new_self_attn_mask = torch.zeros(num_envs, attn_mask[0].size(1), unpadded_self_mask_cache.size(2) + attn_mask[0].size(2), device=attn_mask[0].device)
 
             if self.sa_flag and self.ca_flag:
                 row_indices = torch.arange(attn_mask[0].size(1), device=attn_mask[0].device)
@@ -215,9 +207,7 @@ class Decoder(nn.Module):
                 )
                 new_self_attn_mask[:, :, -attn_mask[0].size(1) :] = attn_mask[0]
             else:
-                new_self_attn_mask[:, : unpadded_self_mask_cache.size(1), : unpadded_self_mask_cache.size(2)] = (
-                    unpadded_self_mask_cache
-                )
+                new_self_attn_mask[:, : unpadded_self_mask_cache.size(1), : unpadded_self_mask_cache.size(2)] = unpadded_self_mask_cache
                 new_self_attn_mask[:, :, -attn_mask[0].size(1) :] = attn_mask[0]
                 if self.sa_flag:
                     new_self_attn_mask[:, :, -attn_mask[0].size(1) :] = 1
@@ -227,31 +217,17 @@ class Decoder(nn.Module):
             new_attn_mask.append(attn_mask[0])
 
         if self.ca_flag and len(cross_mask_sum_q):
-            cross_q_len, cross_kv_len = cross_mask_cache.size(1) - torch.min(cross_mask_sum_q), cross_mask_cache.size(
-                2
-            ) - torch.min(
-                cross_mask_sum_kv
-            )  # cache tokens length
-            unpadded_attn_cache.append(
-                tuple(
-                    [cross_qkv_cache[0][:, :, -cross_q_len:]] + [c[:, :, -cross_kv_len:] for c in cross_qkv_cache[1:]]
-                )
-            )
+            cross_q_len, cross_kv_len = cross_mask_cache.size(1) - torch.min(cross_mask_sum_q), cross_mask_cache.size(2) - torch.min(cross_mask_sum_kv)  # cache tokens length
+            unpadded_attn_cache.append(tuple([cross_qkv_cache[0][:, :, -cross_q_len:]] + [c[:, :, -cross_kv_len:] for c in cross_qkv_cache[1:]]))
             unpadded_cross_mask_cache = cross_mask_cache[:, -cross_q_len:, -cross_kv_len:]
             # new cross attn mask [[1,0,0],[0,1,0],[0,0,1]]
-            new_cross_attn_mask = torch.zeros(
-                num_envs,
-                (unpadded_cross_mask_cache.size(1) if self.sta_flag else 0) + attn_mask[1].size(1),
-                unpadded_cross_mask_cache.size(2) + attn_mask[1].size(2),
-                device=attn_mask[1].device,
-            )
+            new_cross_attn_mask = torch.zeros(num_envs, (unpadded_cross_mask_cache.size(1) if self.sta_flag else 0) + attn_mask[1].size(1), unpadded_cross_mask_cache.size(2) + attn_mask[1].size(2), device=attn_mask[1].device)
 
-            new_cross_attn_mask[:, : unpadded_cross_mask_cache.size(1), : unpadded_cross_mask_cache.size(2)] = (
-                unpadded_cross_mask_cache
-            )
+            new_cross_attn_mask[:, : unpadded_cross_mask_cache.size(1), : unpadded_cross_mask_cache.size(2)] = unpadded_cross_mask_cache
             new_cross_attn_mask[:, -attn_mask[1].size(1) :, -attn_mask[1].size(2) :] = attn_mask[1]
             if self.ca_flag and not self.sta_flag:
                 new_cross_attn_mask[:, -attn_mask[1].size(1) :, :] = 1
+                # new_cross_attn_mask[:, -attn_mask[1].size(1):, -attn_mask[1].size(2):] = 1
             new_attn_mask.append(new_cross_attn_mask)
         else:
             unpadded_attn_cache.append(None)
@@ -285,9 +261,7 @@ class Decoder(nn.Module):
             new_q_len, new_kv_len = new_self_mask.size(1), new_self_mask.size(2)
 
             # Create expanded mask
-            expanded_self_mask = torch.zeros(
-                num_envs, cache_q_len + new_q_len, cache_kv_len + new_kv_len, device=self_mask_cache.device
-            )
+            expanded_self_mask = torch.zeros(num_envs, cache_q_len + new_q_len, cache_kv_len + new_kv_len, device=self_mask_cache.device)
             expanded_self_mask[:, :cache_q_len, :cache_kv_len] = self_mask_cache
             expanded_self_mask[:, -new_q_len:, -new_kv_len:] = new_self_mask  # valid for all implementations
 
@@ -298,10 +272,7 @@ class Decoder(nn.Module):
                 col_indices = torch.arange(cache_kv_len, device=self_mask_cache.device)
                 offset = cache_kv_len % new_q_len
                 diag_pattern = (offset + col_indices.unsqueeze(0)) % new_q_len == row_indices.unsqueeze(1)
-                expanded_self_mask[:, -new_q_len:, :cache_kv_len] = torch.logical_and(
-                    diag_pattern.unsqueeze(0).expand(num_envs, -1, -1).float(),
-                    torch.ones_like(expanded_self_mask[:, -new_q_len:, :cache_kv_len]),
-                )
+                expanded_self_mask[:, -new_q_len:, :cache_kv_len] = torch.logical_and(diag_pattern.unsqueeze(0).expand(num_envs, -1, -1).float(), torch.ones_like(expanded_self_mask[:, -new_q_len:, :cache_kv_len]))
             elif self.sa_flag:
                 expanded_self_mask[:, -new_q_len:, :] = 1  # full
 
@@ -313,9 +284,7 @@ class Decoder(nn.Module):
             new_q_len, new_kv_len = new_cross_mask.size(1), new_cross_mask.size(2)
 
             # Create expanded mask
-            expanded_cross_mask = torch.zeros(
-                num_envs, cache_q_len + new_q_len, cache_kv_len + new_kv_len, device=cross_mask_cache.device
-            )
+            expanded_cross_mask = torch.zeros(num_envs, cache_q_len + new_q_len, cache_kv_len + new_kv_len, device=cross_mask_cache.device)
             expanded_cross_mask[:, :cache_q_len, :cache_kv_len] = cross_mask_cache
             expanded_cross_mask[:, -new_q_len:, -new_kv_len:] = new_cross_mask  # valid for all implementations
 
@@ -363,69 +332,36 @@ class Decoder(nn.Module):
         """
         if len(x.shape) == 3:  # sequential execution (cache+current)
             num_envs, x_len, _ = x.shape
-            _, enc_len, _ = encoder_out.shape
+            _, enc_len, _ = encoder_out.shape if not encoder_out is None else (0,0,0)
             # prepare the attention mask
-            attn_mask = torch.ones(num_envs, x_len, x_len, device=x.device), torch.ones(
-                num_envs, x_len, enc_len, device=x.device
-            )
+            attn_mask = torch.ones(num_envs, x_len, x_len, device=x.device), torch.ones(num_envs, x_len, enc_len, device=x.device)
             if attn_cache is not None:
                 # un-pad + update of the attention mask with mask relative to cached values
                 attn_cache, attn_mask = self._process_cached_temporal_seq(attn_cache, mask_cache, attn_mask)
-            else:
-                attn_cache = [None, None]
+            else: attn_cache = [None, None]
 
             new_attn_cache = []
             for i, layer in enumerate(self.layers):
                 layer_qkv_cache = [[c[:, i] for c in c_type] if c_type is not None else None for c_type in attn_cache]
-                x, layer_qkv_cache = layer(
-                    x,
-                    encoder_out,
-                    decoder_pos_embed=decoder_pos_embed,
-                    encoder_pos_embed=encoder_pos_embed,
-                    attn_mask=attn_mask,
-                    qkv_cache=layer_qkv_cache,
-                )
-                new_attn_cache.append(
-                    [
-                        c
-                        for c_type in []
-                        + ([layer_qkv_cache[0]] if self.sa_flag else [])
-                        + ([layer_qkv_cache[1]] if self.ca_flag else [])
-                        for c in c_type
-                    ]
-                )
+                x, layer_qkv_cache = layer(x, encoder_out, decoder_pos_embed=decoder_pos_embed, encoder_pos_embed=encoder_pos_embed, attn_mask=attn_mask, qkv_cache=layer_qkv_cache)
+                new_attn_cache.append([c for c_type in []+([layer_qkv_cache[0]] if self.sa_flag else [])+([layer_qkv_cache[1]] if self.ca_flag else []) for c in c_type])
             x = self.norm(x)
             # stack the cache per layer
-            attn_cache = [
-                torch.stack([new_attn_cache[i][c] for i in range(len(self.layers))], 1)
-                for c in range(len(new_attn_cache[0]))
-            ]
+            attn_cache = [torch.stack([new_attn_cache[i][c] for i in range(len(self.layers))], 1) for c in range(len(new_attn_cache[0]))]
 
         else:  # batched execution (matrix)
             num_envs, time_seq, x_len, _ = x.shape
-            _, time_seq, enc_len, _ = encoder_out.shape
+            _, _, enc_len, _ = encoder_out.shape if not encoder_out is None else (0,0,0,0)
             # prepare the attention mask
-            attn_mask = torch.ones(num_envs, x_len, x_len, device=x.device), torch.ones(
-                num_envs, x_len, enc_len, device=x.device
-            )
+            attn_mask = torch.ones(num_envs, x_len, x_len, device=x.device), torch.ones(num_envs, x_len, enc_len, device=x.device)
             attn_cache = [None, None]
-            for t in range(time_seq - 1):
-                new_step_mask = (
-                    torch.ones(num_envs, x_len, x_len, device=x.device),
-                    torch.ones(num_envs, x_len, enc_len, device=x.device),
-                )
+            for t in range(time_seq-1):
+                new_step_mask = (torch.ones(num_envs, x_len, x_len, device=x.device), torch.ones(num_envs, x_len, enc_len, device=x.device))
                 # Expand the mask cache with a new mask for each step
                 attn_mask = self._process_batched_temporal_seq(attn_mask, new_step_mask)
 
             for i, layer in enumerate(self.layers):
-                x, _ = layer(
-                    x,
-                    encoder_out,
-                    decoder_pos_embed=decoder_pos_embed,
-                    encoder_pos_embed=encoder_pos_embed,
-                    attn_mask=attn_mask,
-                    qkv_cache=attn_cache,
-                )
+                x, _ = layer(x, encoder_out, decoder_pos_embed=decoder_pos_embed, encoder_pos_embed=encoder_pos_embed, attn_mask=attn_mask, qkv_cache=attn_cache)
             x = self.norm(x)
 
         return x, attn_cache, attn_mask
@@ -446,16 +382,19 @@ class DecoderLayer(nn.Module):
         sta_residual,
         sta_norm,
         use_rmsnorm,
+        use_cross_attn,
     ):
         super().__init__()
 
+        self.use_cross_attn = use_cross_attn
         if sta_residual:
             print("WARNING: sta_residual is deprecated.")
 
         self.self_attn = MultiHeadAttention(dim_model, dim_model, n_heads, seq_projection=False)
-        self.cross_attn = MultiHeadAttention(
-            dim_model, cross_dim_model, n_heads, seq_projection=sta_flag, normalization=sta_norm
-        )
+        if self.use_cross_attn:
+            self.cross_attn = MultiHeadAttention(
+                dim_model, cross_dim_model, n_heads, seq_projection=sta_flag, normalization=sta_norm
+            )
 
         # Feed forward layers
         self.ffn = nn.Sequential(
@@ -506,21 +445,24 @@ class DecoderLayer(nn.Module):
         # Norm
         if self.pre_norm:
             x = self.norm1(x)
-        # Cross atten + pos enc
-        q, k, v = (
-            self.maybe_add_pos_embed(x, decoder_pos_embed),
-            self.maybe_add_pos_embed(encoder_out, encoder_pos_embed),
-            encoder_out,
-        )
-        x, new_cross_qkv_cache = self.cross_attn(q, k, v, attn_mask=attn_mask[1], qkv_cache=qkv_cache[1])
-        x = skip + self.dropout1(x)
-        # Norm
-        if self.pre_norm:
-            skip = x
-            x = self.norm2(x)
-        else:
-            x = self.norm1(x)
-            skip = x
+
+        if self.use_cross_attn:
+            # Cross atten + pos enc
+            q, k, v = (
+                self.maybe_add_pos_embed(x, decoder_pos_embed),
+                self.maybe_add_pos_embed(encoder_out, encoder_pos_embed),
+                encoder_out,
+            )
+            x, new_cross_qkv_cache = self.cross_attn(q, k, v, attn_mask=attn_mask[1], qkv_cache=qkv_cache[1])
+            x = skip + self.dropout1(x)
+            # Norm
+            if self.pre_norm:
+                skip = x
+                x = self.norm2(x)
+            else:
+                x = self.norm1(x)
+                skip = x
+
         # Self atten + pos enc
         q, k, v = self.maybe_add_pos_embed(x, decoder_pos_embed), self.maybe_add_pos_embed(x, decoder_pos_embed), x
         x, new_self_qkv_cache = self.self_attn(q, k, v, attn_mask=attn_mask[0], qkv_cache=qkv_cache[0])
@@ -539,4 +481,4 @@ class DecoderLayer(nn.Module):
         if not self.pre_norm:
             x = self.norm3(x)
 
-        return x, (new_self_qkv_cache, new_cross_qkv_cache)
+        return x, (new_self_qkv_cache, new_cross_qkv_cache if self.use_cross_attn else None)

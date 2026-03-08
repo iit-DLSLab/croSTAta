@@ -1,11 +1,15 @@
+"""
+Stable Baseline3 callback classes and additional ones.
+"""
+
 import json
 import os
 import queue
+import re
 import subprocess
 import threading
 import warnings
 from abc import ABC, abstractmethod
-from contextlib import suppress
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Union
 
@@ -20,8 +24,7 @@ try:
     warnings.filterwarnings("ignore", category=TqdmExperimentalWarning)
     from tqdm import tqdm
 except ImportError:
-    # Rich not installed, we only throw an error
-    # if the progress bar is used
+    # Rich not installed, we only throw an error if the progress bar is used
     tqdm = None
 
 from stable_baselines3.common.evaluation import evaluate_policy
@@ -729,9 +732,7 @@ class StopTrainingOnNoModelImprovement(BaseCallback):
         self.no_improvement_evals = 0
 
     def _on_step(self) -> bool:
-        assert (
-            self.parent is not None
-        ), "``StopTrainingOnNoModelImprovement`` callback must be used with an ``EvalCallback``"
+        assert self.parent is not None, "``StopTrainingOnNoModelImprovement`` callback must be used with an ``EvalCallback``"
 
         continue_training = True
 
@@ -882,28 +883,23 @@ class ValidationCallback(BaseCallback):
         """Run validation using the predict.py script in simulation"""
         try:
             # Construct command to run predict.py with validation
-            cmd = [
-                "python",
-                *self.val_simulation_script.split(),
-                "--resume",
-                "--checkpoint",
-                model_path,
-                "--val_episodes",
-                str(self.val_episodes),
-            ]
+            cmd = ["python", *self.val_simulation_script.split(), "--resume", "--checkpoint", model_path, "--val_episodes", str(self.val_episodes)]
 
             # Run the prediction script
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=800)
-            if result.returncode == 0:
-                try:  # Parse validation statistics from stdout
+            # Try to parse stdout even on non-zero exit (e.g. segfault after printing results)
+            if result.stdout:
+                try:
                     validation_stats = json.loads(result.stdout.strip())
                     return validation_stats
                 except json.JSONDecodeError:
-                    # If not JSON, parse basic statistics from text output
-                    return self._parse_text_output(result.stdout)
-            else:
+                    stats = self._parse_text_output(result.stdout)
+                    if stats:
+                        return stats
+            # Only treat as failure if we couldn't extract any stats
+            if result.returncode != 0:
                 if self.verbose > 0:
-                    print(f"Validation failed: {result.stderr}")
+                    print(f"Validation failed (exit code {result.returncode}): {result.stderr}")
                 return None
 
         except subprocess.TimeoutExpired:
@@ -915,22 +911,13 @@ class ValidationCallback(BaseCallback):
                 print(f"Validation error: {e}")
             return None
 
-    from contextlib import suppress
-
     def _parse_text_output(self, output: str) -> Dict[str, Any]:
         """Parse validation statistics from text output"""
         stats = {}
-
-        for line in output.strip().split("\n"):
-            if "success_rate" in line.lower():
-                with suppress(ValueError):
-                    stats["success_rate"] = float(line.split(":")[-1].strip())
-            elif "mean_reward" in line.lower():
-                with suppress(ValueError):
-                    stats["mean_reward"] = float(line.split(":")[-1].strip())
-            elif "mean_episode_length" in line.lower():
-                with suppress(ValueError):
-                    stats["mean_episode_length"] = float(line.split(":")[-1].strip())
+        for key in ["success_rate", "mean_reward", "mean_episode_length"]:
+            match = re.search(rf"{key}\s*:\s*([-+]?\d*\.?\d+)", output)
+            if match:
+                stats[key] = float(match.group(1))
 
         return stats if stats else None
 

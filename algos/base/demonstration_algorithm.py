@@ -28,13 +28,6 @@ from stable_baselines3.common.utils import safe_mean
 
 from algos.base.base_algorithm import BaseAlgorithm
 
-TransitionKind = TypeVar("TransitionKind", bound=types.TransitionsMinimal)
-AnyTransitions = Union[
-    Iterable[types.Trajectory],
-    Iterable[types.TransitionMapping],
-    types.TransitionsMinimal,
-]
-
 
 class FixedHorizonMixin:
     """Mixin class to handle fixed/variable horizon checking functionality."""
@@ -63,7 +56,8 @@ class FixedHorizonMixin:
             )
 
     def _check_fixed_horizon(self, horizons: Iterable[int]) -> None:
-        """Checks that episode lengths in `horizons` are fixed and equal to prior calls.
+        """
+        Checks that episode lengths in `horizons` are fixed and equal to prior calls.
 
         If algorithm is safe to use with variable horizon episodes (e.g. behavioral
         cloning), then just don't call this method.
@@ -105,7 +99,7 @@ class DemonstrationAlgorithm(BaseAlgorithm, FixedHorizonMixin):
         self,
         policy: Union[str, Type[policies.BasePolicy]],
         env: Union[GymEnv, str, None],
-        learning_rate: Union[float, Schedule],
+        lr_value: Union[float, Schedule],
         n_epochs: int,
         policy_kwargs: Optional[Dict[str, Any]] = None,
         stats_window_size: int = 100,
@@ -121,12 +115,13 @@ class DemonstrationAlgorithm(BaseAlgorithm, FixedHorizonMixin):
         use_sde: bool = False,
         sde_sample_freq: int = -1,
         supported_action_spaces: Optional[Tuple[Type[spaces.Space], ...]] = None,
-        _init_setup_model: bool = True,
         demonstrations: Optional[th.utils.data.Dataset] = None,
         val_demonstrations: Optional[th.utils.data.Dataset] = None,
         allow_variable_horizon: bool = False,
+        _init_setup_model: bool = True,
     ):
-        """Creates an algorithm that learns from demonstrations.
+        """
+        Creates an algorithm that learns from demonstrations.
 
         Args:
             demonstrations: Demonstrations from an expert (optional). Transitions
@@ -137,12 +132,13 @@ class DemonstrationAlgorithm(BaseAlgorithm, FixedHorizonMixin):
             allow_variable_horizon: If False (default), algorithm will raise an
                 exception if it detects trajectories of different length during
                 training. If True, overrides this safety check.
+            _init_setup_model: Whether to build the network at the creation of the instance
         """
         BaseAlgorithm.__init__(
             self,
             policy=policy,
             env=env,
-            learning_rate=learning_rate,
+            lr_value=lr_value,
             lr_scheduler=lr_scheduler,
             lr_warmup_fraction=lr_warmup_fraction,
             lr_linear_end_value=lr_linear_end_value,
@@ -171,8 +167,6 @@ class DemonstrationAlgorithm(BaseAlgorithm, FixedHorizonMixin):
         if _init_setup_model:
             self._setup_model()
 
-        # utils.check_for_correct_spaces(self.env, observation_space, action_space)
-
     def _setup_model(self) -> None:
         """
         Create the policy network and setup learning rate schedule.
@@ -183,16 +177,16 @@ class DemonstrationAlgorithm(BaseAlgorithm, FixedHorizonMixin):
         self._setup_lr_schedule()
         self.set_random_seed(self.seed)
 
-        if not hasattr(self, "demo_data_loader") and self.demonstrations:
+        if not hasattr(self, "demonstrations_data_loader") and self.demonstrations:
             self.set_demonstrations(self.demonstrations, self.val_demonstrations)
 
         self.policy = self.policy_class(  # type: ignore[assignment]
-            self.observation_space, self.action_space, self.lr, use_sde=self.use_sde, **self.policy_kwargs
+            self.observation_space, self.action_space, self.lr_schedule, use_sde=self.use_sde, **self.policy_kwargs
         )
 
         self.policy = self.policy.to(self.device)
 
-    def __getstate__(self):
+    def __getstate__(self) -> Dict:
         """
         Prepare object state for pickling by removing unpicklable logger.
 
@@ -223,18 +217,18 @@ class DemonstrationAlgorithm(BaseAlgorithm, FixedHorizonMixin):
             demonstrations: Training demonstration dataset
             val_demonstrations: Optional validation demonstration dataset
         """
-        self.demo_data_loader = make_data_loader(demonstrations, self.batch_size, self.seed)
+        self.demonstrations_data_loader = make_data_loader(demonstrations, self.batch_size, self.seed)
         if val_demonstrations is not None:
             self.val_data_loader = make_data_loader(val_demonstrations, self.batch_size, self.seed)
 
-    def train(self, batch) -> Dict[str, float]:
+    def train(self, batch) -> None:
         """
         Consume current rollout data and update policy parameters.
         Implemented by individual algorithms.
         """
         raise NotImplementedError
 
-    def test(self, batch, init_logs: bool = False) -> Dict[str, float]:
+    def test(self, batch, init_logs: bool = False) -> None:
         """
         Consume current rollout data.
         Implemented by individual algorithms.
@@ -301,11 +295,11 @@ class DemonstrationAlgorithm(BaseAlgorithm, FixedHorizonMixin):
 
         callback.on_training_start(locals(), globals())
 
-        assert self.demo_data_loader is not None, "`demonstrations` must not be None."
+        assert self.demonstrations_data_loader is not None, "`demonstrations` must not be None."
 
         self.policy.train()
         for epoch in range(self.n_epochs):
-            for batch in self.demo_data_loader:
+            for batch in self.demonstrations_data_loader:
                 batch_samples = len(batch["obs"]["state"])
                 batch_description = f"Epoch {epoch}/{self.n_epochs}"
 
@@ -333,6 +327,7 @@ class DemonstrationAlgorithm(BaseAlgorithm, FixedHorizonMixin):
 
                 iteration += 1
                 self._update_current_progress_remaining(self.num_timesteps, total_timesteps)
+                self._update_learning_rate(self.policy.optimizer)
 
         callback.on_training_end()
 
@@ -349,10 +344,11 @@ class _WrappedDataLoader:
 
     def __init__(
         self,
-        data_loader: Iterable[types.TransitionMapping],
+        data_loader: Iterable[th.utils.data.DataLoader],
         expected_batch_size: int,
     ):
-        """Builds _WrappedDataLoader.
+        """
+        Builds _WrappedDataLoader.
 
         Args:
             data_loader: The data loader (batch iterable) to wrap.
@@ -362,7 +358,8 @@ class _WrappedDataLoader:
         self.expected_batch_size = expected_batch_size
 
     def __iter__(self) -> Iterator[types.TransitionMapping]:
-        """Yields data from `self.data_loader`, checking `self.expected_batch_size`.
+        """
+        Yields data from `self.data_loader`, checking `self.expected_batch_size`.
 
         Yields:
             Identity -- yields same batches as from `self.data_loader`.
@@ -413,12 +410,7 @@ def make_data_loader(
 
     if isinstance(transitions, Iterable):
         # In case of episodes rollouts
-        (
-            first_item,
-            transitions,
-        ) = util.get_first_iter_element(  # type: ignore[assignment]
-            transitions,
-        )
+        first_item, transitions = util.get_first_iter_element(transitions)
         if isinstance(first_item, types.Trajectory):
             transitions = cast(Iterable[types.Trajectory], transitions)
             transitions = rollout.flatten_trajectories(list(transitions))
@@ -439,14 +431,9 @@ def make_data_loader(
             "generator": generator,
             **(data_loader_kwargs or {}),
         }
-        return th_data.DataLoader(
-            transitions,
-            batch_size=batch_size,
-            **kwargs,
-        )
-    elif isinstance(transitions, Iterable):
+        return th_data.DataLoader(transitions, batch_size=batch_size, **kwargs)
+    if isinstance(transitions, Iterable):
         # Safe to ignore this error since we've already converted Iterable[Trajectory]
         # `transitions` into Iterable[TransitionMapping]
         return _WrappedDataLoader(transitions, batch_size)  # type: ignore[arg-type]
-    else:
-        raise TypeError(f"`demonstrations` unexpected type {type(transitions)}")
+    raise TypeError(f"`demonstrations` unexpected type {type(transitions)}")

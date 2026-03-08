@@ -5,6 +5,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from stable_baselines3.common.type_aliases import Schedule
+from stable_baselines3.common.utils import constant_fn
 from torch import Tensor, nn
 
 
@@ -112,9 +113,51 @@ def rope_fn(x, positions, max_wavelength=10_000):
     return res.to(dtype)
 
 
-def get_cosine_schedule_with_warmup(
-    initial_value: float, final_value: float = 0.0, warmup_fraction: float = 0.05
-) -> Schedule:
+def get_schedule_fn(value_schedule):
+    """
+    Transform (if needed) learning rate and clip range (for PPO)
+    to callable.
+
+    :param value_schedule: Constant value of schedule function
+    :return: Schedule function (can return constant value)
+    """
+    # If the passed schedule is a float
+    # create a constant function
+    if isinstance(value_schedule, (float, int)):
+        # Cast to float to avoid errors
+        value_schedule = constant_fn(float(1.0))
+    else:
+        assert callable(value_schedule)
+    # Cast to float to avoid unpickling errors to enable weights_only=True, see GH#1900
+    # Some types are have odd behaviors when part of a Schedule, like numpy floats
+    return get_lambda_schedule(value_schedule)
+
+
+def get_lambda_schedule(value_schedule) -> Schedule:
+
+    def func(progress_remaining, current_lr=None):
+        return value_schedule(progress_remaining, current_lr)
+
+    return func
+
+
+def get_constant_schedule(val: float) -> Schedule:
+
+    def func(progress_remaining, current_lr=None):
+        return current_lr if current_lr is not None else val
+
+    return func
+
+
+def get_linear_schedule(start: float, end: float = 0.0, warmup_fraction: float = 0.05) -> Schedule:
+
+    def func(progress_remaining, current_lr=None):
+        return end if (1 - progress_remaining) > warmup_fraction else start + (1 - progress_remaining) * (end - start) / warmup_fraction
+
+    return func
+
+
+def get_cosine_schedule_with_warmup(initial_value: float, final_value: float = 0.0, warmup_fraction: float = 0.05) -> Schedule:
     """
     Create a schedule with cosine annealing that has a warmup period.
 
@@ -124,7 +167,7 @@ def get_cosine_schedule_with_warmup(
     :return: Schedule function compatible with SB3
     """
 
-    def func(progress_remaining: float) -> float:
+    def func(progress_remaining: float, current_lr=None) -> float:
         # Convert progress_remaining (1->0) to progress (0->1)
         progress = 1.0 - progress_remaining
 
@@ -133,15 +176,27 @@ def get_cosine_schedule_with_warmup(
             # Linear warmup from 0 to initial_value
             return progress * initial_value / warmup_fraction
 
-        # Cosine annealing phase
-        else:
-            # Adjusted progress after warmup (0->1)
-            progress_adjusted = (progress - warmup_fraction) / (1 - warmup_fraction)
-            # Cosine decay from initial_value to final_value
-            cosine_decay = 0.5 * (1 + math.cos(math.pi * progress_adjusted))
-            return final_value + (initial_value - final_value) * cosine_decay
+        # Else cosine annealing phase
+        # Adjusted progress after warmup (0->1)
+        progress_adjusted = (progress - warmup_fraction) / (1 - warmup_fraction)
+        # Cosine decay from initial_value to final_value
+        cosine_decay = 0.5 * (1 + math.cos(math.pi * progress_adjusted))
+        return final_value + (initial_value - final_value) * cosine_decay
 
     return func
+
+
+def update_learning_rate(optimizer: torch.optim.Optimizer, learning_rate: float) -> None:
+    """
+    Update the learning rate for a given optimizer.
+    Useful when doing linear schedule.
+
+    :param optimizer: Pytorch optimizer
+    :param learning_rate: New learning rate value
+    """
+    learning_rate = learning_rate if isinstance(learning_rate, list) else [learning_rate] * len(optimizer.param_groups)
+    for p, lr in zip(optimizer.param_groups, learning_rate):
+        p["lr"] = lr
 
 
 def get_activation_fn(activation: str) -> Callable:
@@ -165,7 +220,7 @@ def get_activation_fn(activation: str) -> Callable:
         return F.glu
     if activation == "tanh":
         return F.tanh
-    raise RuntimeError(f"activation should be relu/gelu/glu, not {activation}.")
+    raise RuntimeError(f"activation should be relu/gelu/glu/tanh, not {activation}.")
 
 
 def get_activation_mod(activation: str) -> nn.Module:
@@ -173,7 +228,7 @@ def get_activation_mod(activation: str) -> nn.Module:
     Return an activation module given a string identifier.
 
     Args:
-        activation: String identifier for activation function ('relu', 'gelu', 'glu', 'tanh')
+        activation: String identifier for activation function ('lrelu','relu', 'gelu', 'elu', 'silu', 'glu', 'tanh')
 
     Returns:
         Activation module from torch.nn
@@ -181,10 +236,18 @@ def get_activation_mod(activation: str) -> nn.Module:
     Raises:
         RuntimeError: If activation string is not recognized
     """
+    if activation == "lrelu":
+        return nn.LeakyReLU()
     if activation == "relu":
         return nn.ReLU()
     if activation == "gelu":
         return nn.GELU()
+    if activation == "elu":
+        return nn.ELU()
+    if activation == "silu":
+        return nn.SiLU()
     if activation == "glu":
         return nn.GLU()
-    raise RuntimeError(f"activation should be relu/gelu/glu, not {activation}.")
+    if activation == "tanh":
+        return nn.Tanh()
+    raise RuntimeError(f"activation should be lrelu/relu/gelu/elu/silu/glu/tanh, not {activation}.")

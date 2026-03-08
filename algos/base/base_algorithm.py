@@ -1,4 +1,4 @@
-"""Abstract base classes from SB3."""
+"""Abstract base classes for SB3 algorithms."""
 
 import io
 import pathlib
@@ -48,13 +48,9 @@ from stable_baselines3.common.type_aliases import (
 )
 from stable_baselines3.common.utils import (
     check_for_correct_spaces,
-    constant_fn,
     get_device,
-    get_linear_fn,
-    get_schedule_fn,
     get_system_info,
     set_random_seed,
-    update_learning_rate,
 )
 from stable_baselines3.common.vec_env import (
     DummyVecEnv,
@@ -66,7 +62,13 @@ from stable_baselines3.common.vec_env import (
 )
 from stable_baselines3.common.vec_env.patch_gym import _convert_space, _patch_env
 
-from algos.arch.modules.nn_utils import get_cosine_schedule_with_warmup
+from algos.arch.modules.nn_utils import (
+    get_constant_schedule,
+    get_cosine_schedule_with_warmup,
+    get_linear_schedule,
+    get_schedule_fn,
+    update_learning_rate,
+)
 from common.callbacks import (
     BaseCallback,
     CallbackList,
@@ -98,15 +100,19 @@ def maybe_make_env(env: Union[GymEnv, str], verbose: int) -> GymEnv:
 
 class BaseAlgorithm(ABC):
     """
-    The base of RL algorithms
+    The base algorithm's class.
 
     :param policy: The policy model to use (MlpPolicy, CnnPolicy, ...)
     :param env: The environment to learn from
                 (if registered in Gym, can be str. Can be None for loading trained models)
-    :param learning_rate: learning rate for the optimizer,
+    :param lr_value: learning rate for the optimizer,
         it can be a function of the current progress remaining (from 1 to 0)
+    :lr_scheduler:
+    :lr_warmup_fraction:
+    :lr_linear_end_value:
+    :lr_linear_end_fraction:
     :param policy_kwargs: Additional arguments to be passed to the policy on creation
-    :param stats_window_size: Window size for the rollout logging, specifying the number of episodes to average
+    :param stats_window_size: Window size for the rollout logging, specifying the number of environments to average
         the reported success rate, mean episode length, and mean reward over
     :param tensorboard_log: the log location for tensorboard (if None, no logging)
     :param verbose: Verbosity level: 0 for no output, 1 for info messages (such as device or wrappers used), 2 for
@@ -118,7 +124,7 @@ class BaseAlgorithm(ABC):
         with multiple environments (as in A2C)
     :param monitor_wrapper: When creating an environment, whether to wrap it
         or not in a Monitor wrapper.
-    :param seed: Seed for the pseudo random generators
+    :param seed: Seed for the pseudo random generators.
     :param use_sde: Whether to use generalized State Dependent Exploration (gSDE)
         instead of action noise exploration (default: False)
     :param sde_sample_freq: Sample a new noise matrix every n steps when using gSDE
@@ -140,7 +146,7 @@ class BaseAlgorithm(ABC):
         self,
         policy: Union[str, Type[BasePolicy]],
         env: Union[GymEnv, str, None],
-        learning_rate: Union[float, Schedule],
+        lr_value: Union[float, Schedule],
         lr_scheduler: Optional[str] = None,
         lr_warmup_fraction: Optional[float] = None,
         lr_linear_end_value: Optional[float] = 0,
@@ -177,7 +183,7 @@ class BaseAlgorithm(ABC):
         self.seed = seed
         self.action_noise: Optional[ActionNoise] = None
         self.start_time = 0.0
-        self.learning_rate = learning_rate
+        self.lr_value = lr_value
         self.lr_scheduler = lr_scheduler
         self.lr_warmup_fraction = lr_warmup_fraction
         self.lr_linear_end_value = lr_linear_end_value
@@ -317,25 +323,25 @@ class BaseAlgorithm(ABC):
         return self._logger
 
     def _setup_lr_schedule(self) -> None:
-        """
-        Setup learning rate schedule based on the specified lr_scheduler type.
+        """Transform to callable if needed."""
 
-        Transforms the learning rate into a callable schedule function based on
-        the lr_scheduler parameter. Supports cosine, linear, and constant schedules.
+        def _set_lr(val):
+            if self.lr_scheduler == "cosine":
+                # lambda progress_remaining: (
+                #     progress_remaining if (progress := 1.0 - progress_remaining) < self.lr_warmup_fraction else
+                #     0.+(self.lr_value-0.) * (0.5*(1+math.cos(math.pi * (progress - self.lr_warmup_fraction) / (1-self.lr_warmup_fraction)))))
+                return get_schedule_fn(get_cosine_schedule_with_warmup(val, self.lr_warmup_fraction))
+            if self.lr_scheduler == "linear":
+                return get_schedule_fn(get_linear_schedule(val, self.lr_linear_end_value, self.lr_linear_end_fraction))
+            if self.lr_scheduler == "adaptive":
+                return get_schedule_fn(get_constant_schedule(val))  # passthrough, it's adapted in the policy code
+            if self.lr_scheduler == "constant" or self.lr_scheduler is None:
+                return get_schedule_fn(get_constant_schedule(val))
+            raise Exception("lr_scheduler must be 'linear', 'cosine', 'adaptive', or 'constant'")
 
-        Raises:
-            Exception: If lr_scheduler is not one of 'linear', 'cosine', or 'constant'
-        """
-        if self.lr_scheduler == "cosine":
-            self.lr = get_schedule_fn(get_cosine_schedule_with_warmup(self.learning_rate, self.lr_warmup_fraction))
-        elif self.lr_scheduler == "linear":
-            self.lr = get_schedule_fn(
-                get_linear_fn(self.learning_rate, self.lr_linear_end_value, self.lr_linear_end_fraction)
-            )
-        elif self.lr_scheduler == "constant" or self.lr_scheduler is None:
-            self.lr = get_schedule_fn(constant_fn(self.learning_rate))
-        else:
-            raise Exception("lr_scheduler must be 'linear', 'cosine' or 'constant'")
+        self.lr_schedule = (
+            _set_lr(self.lr_value) if isinstance(self.lr_value, (int, float)) else [_set_lr(v) for v in self.lr_value]
+        )
 
     def _update_current_progress_remaining(self, num_timesteps: int, total_timesteps: int) -> None:
         """
@@ -355,12 +361,19 @@ class BaseAlgorithm(ABC):
             An optimizer or a list of optimizers.
         """
         # Log the current learning rate
-        self.logger.record("train/learning_rate", self.lr(self._current_progress_remaining))
+        assert self.lr_schedule is not None, "`lr_schedule` is None. The schedule should be initialized calling `_setup_lr_schedule()` ideally at setup time of the algorithm class, in `_setup_model()`."
+
+        self.lr_value = (
+            self.lr_schedule(self._current_progress_remaining, self.lr_value)
+            if isinstance(self.lr_value, (int, float))
+            else [lr_schedule(self._current_progress_remaining, val) for lr_schedule, val in zip(self.lr_schedule, self.lr_value)]
+        )
+        self.logger.record("train/learning_rate", self.lr_value)
 
         if not isinstance(optimizers, list):
             optimizers = [optimizers]
         for optimizer in optimizers:
-            update_learning_rate(optimizer, self.lr(self._current_progress_remaining))
+            update_learning_rate(optimizer, self.lr_value)
 
     def _excluded_save_params(self) -> List[str]:
         """
@@ -398,8 +411,7 @@ class BaseAlgorithm(ABC):
 
         if policy_name in self.policy_aliases:
             return self.policy_aliases[policy_name]
-        else:
-            raise ValueError(f"Policy {policy_name} unknown")
+        raise ValueError(f"Policy {policy_name} unknown")
 
     def _get_torch_save_params(self) -> Tuple[List[str], List[str]]:
         """
@@ -802,15 +814,16 @@ class BaseAlgorithm(ABC):
             # Discard `_last_obs`, this will force the env to reset before training
             # See issue https://github.com/DLR-RM/stable-baselines3/issues/597
             if force_reset and data is not None:
-                data["ep_info_buffer"] = deque()
+                data["ep_info_buffer"] = deque(maxlen=data["_stats_window_size"])
                 data["_last_episode_starts"] = None
                 data["_last_obs"] = None
             # `n_envs` must be updated. See issue https://github.com/DLR-RM/stable-baselines3/issues/1018
             if data is not None:
                 data["n_envs"] = env.num_envs
         else:
-            # Use stored env, if one exists. If not, continue as is (can be used for predict)
+            # Use stored env, if one exists (probably for prediction). If not, continue as is
             env = data.get("env")
+
         model = cls(
             policy=data["policy_class"],
             env=env,
@@ -880,7 +893,7 @@ class BaseAlgorithm(ABC):
                     continue
                 # Set the data attribute directly to avoid issue when using optimizers
                 # See https://github.com/DLR-RM/stable-baselines3/issues/391
-                recursive_setattr(model, f"{name}.data", pytorch_variables[name].data)
+                recursive_setattr(model, f"{name}.data", pytorch_variables[name].data.to(device))
 
         # Sample gSDE exploration matrix, so it uses the right device
         # see issue #44

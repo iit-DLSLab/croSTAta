@@ -7,9 +7,13 @@ import torch
 
 from algos import *  # noqa: F401,F403
 from common.callbacks import CheckpointCallback, ValidationCallback
-from common.cfg_helpers import get_args, get_cfg, get_checkpoint_path
+from common.cfg_helpers import get_args, get_cfg
 from common.datasets.dataloader import DataLoader, make_dataset
 from common.logger import Logger
+from common.utils import get_checkpoint_path
+
+# Resume policies making sure to update/freeze the loaded policy args
+OVERWRITE_POLICY_ARGS = False
 
 
 def main(args_cli, agent_cfg):
@@ -46,7 +50,7 @@ def main(args_cli, agent_cfg):
     offline_dataset = make_dataset(dataset_cfg)
     # train_dataset, val_dataset = torch.utils.data.random_split(offline_dataset, [0.9, 0.1])  # We validate in simulation instead of on the dataset
     agent_cfg["preprocessor_kwargs"].update({"stats": offline_dataset.meta.stats})
-    demo_data_loader = DataLoader(
+    demonstrations_data_loader = DataLoader(
         dataset=offline_dataset,
         batch_size=agent_cfg["batch_size"],
         shuffle=True,
@@ -56,10 +60,10 @@ def main(args_cli, agent_cfg):
     )
     # val_data_loader = DataLoader(dataset=val_dataset, batch_size=16, shuffle=True, num_workers=args_cli.num_workers, seed=agent_cfg["seed"], device=args_cli.device if args_cli.num_workers==0 else torch.device("cpu"))
 
-    # run agent
     agent_class = eval(agent_cfg.pop("agent_class"))
     tot_timesteps = agent_cfg.pop("n_timesteps", None)
 
+    # run agent
     if args_cli.resume:
         logger.log(f"Resuming from checkpoint {checkpoint_path}")
         agent = agent_class.load(
@@ -67,16 +71,16 @@ def main(args_cli, agent_cfg):
             None,
             ds_input_shapes=dataset_cfg["input_shapes"],
             ds_output_shapes=dataset_cfg["output_shapes"],
-            demo_data_loader=demo_data_loader,
+            demonstrations_data_loader=demonstrations_data_loader,
             val_data_loader=None,
-            overwrite_policy_arguments=False,
+            overwrite_policy_arguments=OVERWRITE_POLICY_ARGS,
             **agent_cfg,
         )
     else:
         agent = agent_class(
             ds_input_shapes=dataset_cfg["input_shapes"],
             ds_output_shapes=dataset_cfg["output_shapes"],
-            demo_data_loader=demo_data_loader,
+            demonstrations_data_loader=demonstrations_data_loader,
             val_data_loader=None,
             verbose=1,
             **agent_cfg,
@@ -97,9 +101,9 @@ def main(args_cli, agent_cfg):
 
 
 if __name__ == "__main__":
-    args_cli = get_args()
+    _args_cli = get_args()
 
-    agent_cfg = get_cfg(args_cli)
+    _agent_cfg = get_cfg(_args_cli)
 
     # launch script
-    main(args_cli, agent_cfg)
+    main(_args_cli, _agent_cfg)

@@ -7,16 +7,7 @@ class LSTM(nn.Module):
     LSTM baseline for temporal modeling that processes raw RGB images and scalar states.
     """
 
-    def __init__(
-        self,
-        image_shape=(1, 3, 94, 94),
-        state_dim=2,
-        dim_model=512,
-        lstm_hidden=512,
-        n_lstm_layers=4,
-        dropout=0.1,
-        final_ffn=False,
-    ):
+    def __init__(self, image_shape=(1, 3, 94, 94), state_dim=2, dim_model=512, lstm_hidden=512, n_lstm_layers=4, dropout=0.1, final_ffn=False):
         """
         Initialize LSTM network for processing images and states.
 
@@ -38,41 +29,21 @@ class LSTM(nn.Module):
 
         # CNN for image processing
         self.image_encoder = nn.Sequential(
-            nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3),
-            nn.BatchNorm2d(64),
-            nn.ReLU(),  # 94x94 -> 47x47
-            nn.Conv2d(64, 128, kernel_size=3, stride=2, padding=1),
-            nn.BatchNorm2d(128),
-            nn.ReLU(),  # 47x47 -> 24x24
-            nn.Conv2d(128, 256, kernel_size=3, stride=2, padding=1),
-            nn.BatchNorm2d(256),
-            nn.ReLU(),  # 24x24 -> 12x12
-            nn.Conv2d(256, 512, kernel_size=3, stride=2, padding=1),
-            nn.BatchNorm2d(512),
-            nn.ReLU(),  # 12x12 -> 6x6
-            nn.Conv2d(512, 512, kernel_size=3, stride=1, padding=1),
-            nn.BatchNorm2d(512),
-            nn.ReLU(),  # 6x6 -> 6x6
-            nn.AdaptiveAvgPool2d((1, 1)),
-            nn.Flatten(),
-            nn.Linear(512, dim_model),
-            nn.ReLU(),
-            nn.Dropout(dropout),  # Global average pooling -> single feature vector
+            nn.Conv2d(3, 64, kernel_size=7, stride=2, padding=3), nn.BatchNorm2d(64), nn.ReLU(),  # 94x94 -> 47x47
+            nn.Conv2d(64, 128, kernel_size=3, stride=2, padding=1), nn.BatchNorm2d(128), nn.ReLU(),  # 47x47 -> 24x24
+            nn.Conv2d(128, 256, kernel_size=3, stride=2, padding=1), nn.BatchNorm2d(256), nn.ReLU(),  # 24x24 -> 12x12
+            nn.Conv2d(256, 512, kernel_size=3, stride=2, padding=1), nn.BatchNorm2d(512), nn.ReLU(),  # 12x12 -> 6x6
+            nn.Conv2d(512, 512, kernel_size=3, stride=1, padding=1), nn.BatchNorm2d(512), nn.ReLU(),  # 6x6 -> 6x6
+            nn.AdaptiveAvgPool2d((1, 1)), nn.Flatten(), nn.Linear(512, dim_model), nn.ReLU(), nn.Dropout(dropout)  # Global average pooling -> single feature vector
         )
         self.camera_projection = nn.Linear(dim_model * self.image_shape[0], dim_model)
 
         # MLP for state processing
         self.state_encoder = nn.Sequential(
             nn.LayerNorm(state_dim),
-            nn.Linear(state_dim, 128),
-            nn.ReLU(),
-            nn.Dropout(dropout),
-            nn.Linear(128, 256),
-            nn.ReLU(),
-            nn.Dropout(dropout),
-            nn.Linear(256, dim_model),
-            nn.ReLU(),
-            nn.Dropout(dropout),
+            nn.Linear(state_dim, 128), nn.ReLU(), nn.Dropout(dropout),
+            nn.Linear(128, 256), nn.ReLU(), nn.Dropout(dropout),
+            nn.Linear(256, dim_model), nn.ReLU(), nn.Dropout(dropout)
         )
 
         # LSTM for temporal modeling

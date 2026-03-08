@@ -57,6 +57,7 @@ class TransformerPolicy(BasePolicy):
         observation_space: spaces.Space,
         action_space: spaces.Space,
         lr_schedule: Schedule,
+        n_encoder_patches: int = 16,
         dim_decoder: int = 512,
         n_decoder_layers: int = 4,
         n_decoder_heads: int = 8,
@@ -85,6 +86,7 @@ class TransformerPolicy(BasePolicy):
             optimizer_class=optimizer_class,
             optimizer_kwargs=optimizer_kwargs,
         )
+        self.n_encoder_patches = n_encoder_patches
         self.dim_decoder = dim_decoder
         self.sa_flag = bool(sa_flag)
         self.ca_flag = bool(ca_flag)
@@ -102,7 +104,7 @@ class TransformerPolicy(BasePolicy):
         # Input
         self.decoder_pos_embed = nn.Embedding(self.n_joints, self.dim_decoder)
         # Process
-        self.encoderCNN = EncoderCNN(self.dim_decoder)
+        self.encoderCNN = EncoderCNN(self.dim_decoder, self.n_encoder_patches)
         self.encoderMLP = EncoderMLP(self.observation_space["state"].shape[0], self.encoderCNN.out_features)
         self.state_net = nn.Sequential(nn.Linear(self.observation_space["state"].shape[0], self.dim_decoder))
         self.decoder = Decoder(
@@ -119,6 +121,7 @@ class TransformerPolicy(BasePolicy):
             sta_flag,
             sta_residual,
             sta_norm,
+            use_cross_attn=True,
         )
         # Output
         self.action_net = nn.Linear(self.dim_decoder, 1)
@@ -277,12 +280,8 @@ class TransformerPolicy(BasePolicy):
 
         joint_deltas = self.forward_batch({"state": state, "images": images})
 
-        mse_loss = F.mse_loss(joint_deltas, actions, reduction="none")
-        mse_mask = (
-            torch.logical_and(obs["expert_mask"], ~obs["action_is_pad"])
-            if "expert_mask" in obs
-            else ~obs["action_is_pad"]
-        )
+        mse_loss = F.mse_loss(joint_deltas.squeeze(), actions.squeeze(), reduction="none")
+        mse_mask = torch.logical_and(obs["expert_mask"], ~obs["action_is_pad"]) if "expert_mask" in obs else ~obs["action_is_pad"]
 
         return {"mse_loss": mse_loss[mse_mask].mean()}
 
@@ -290,7 +289,7 @@ class TransformerPolicy(BasePolicy):
         # Internal prediction method for compatibility (not implemented)
         pass
 
-    def reset_memory(self, dones=None):
+    def reset(self):
         """
         Reset internal memory and counters.
         Called at episode boundaries or when memory needs to be cleared.
@@ -329,7 +328,7 @@ class TransformerPolicy(BasePolicy):
 
         # Memory management
         if not hasattr(self, "memory"):
-            self.reset_memory()
+            self.reset()
 
         self.counter += 1
 
@@ -377,7 +376,7 @@ class TransformerPolicy(BasePolicy):
         return joint_deltas
 
     @torch.no_grad()
-    def predict_batch(self, obs: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def predict_seq(self, obs: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Predict actions using batched sequential processing.
         Inference method that maintains a queue of past observations and recomputes the entire sequence each time.
@@ -396,7 +395,7 @@ class TransformerPolicy(BasePolicy):
 
         # Queue management
         if not hasattr(self, "past_state"):
-            self.reset_memory()
+            self.reset()
 
         self.counter += 1
 

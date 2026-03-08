@@ -7,11 +7,9 @@ batch_size: 16
 gradient_accumulation_steps: 1  # Accumulated batch updates
 mixed_precision: "no"  # "fp8"  "fp16" "bf16"
 
-learning_rate: !!float 8e-5
+lr_value: !!float 8e-5
 lr_scheduler: constant
-ent_coef: 0.01
-l2_coef: 0.01
-weight_decay: 0
+mse_coef: 1.0
 max_grad_norm: 1.0
 
 agent_class: 'sl_agent.SL'

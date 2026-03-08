@@ -2,7 +2,7 @@ import torch
 import torch.nn as nn
 
 from algos.arch.modules.nn_utils import rope_fn  # noqa: F401,F403
-
+# from common.ablation_test import create_attention_summary_plot
 
 class MultiHeadAttention(nn.Module):
     def __init__(self, query_dim, kv_dim, num_heads, seq_projection=False, normalization=None, head_size=None):
@@ -77,7 +77,7 @@ class MultiHeadAttention(nn.Module):
         keys = keys.reshape(bs, time_seq * key_len, self.num_heads, self.head_size)
         values = values.reshape(bs, time_seq * value_len, self.num_heads, self.head_size)
         state = state.reshape(bs, time_seq * key_len, self.num_heads, self.head_size)
-        assert key_len == value_len, "Key and value were different i.e. that was a bug"
+        assert key_len == value_len, "Key and value are supposed to have same lengths i.e. that's a bug"
 
         # Concat cache if provided
         if qkv_cache is not None:
@@ -143,6 +143,8 @@ class MultiHeadAttention(nn.Module):
                 past_dependency = torch.einsum("nchd,nkhd->nhck", cache_s, s)
 
                 # 3. SCORES SCALING
+                # if self.analysis and t==15:
+                #     create_attention_summary_plot(past_dependency.permute(0,1,3,2).cpu().numpy(), save=True, show=False)
                 # No scaling
                 scaled_cache_scores = cache_scores
 
@@ -184,6 +186,8 @@ class MultiHeadAttention(nn.Module):
 
             attn_out = torch.cat(attn_out, 1).reshape(q_shape)
         else:
+            # if self.analysis and time_seq==16:
+            #     create_attention_summary_plot(scores[:,:,-41:].cpu().numpy(), save=True, show=False)
             # Normalize scores values and apply softmax wo retrieve the attention scores
             attention = torch.softmax(scores / (self.head_size**0.5), dim=3)
             attn_out = torch.einsum("nhqv,nvhd->nqhd", [attention, values]).reshape(q_shape)

@@ -1,12 +1,15 @@
 ﻿import os
 import sys
 from collections import defaultdict
+from contextvars import ContextVar
 from datetime import datetime
+from multiprocessing import Process
 from time import time
 from typing import Any, Dict, TextIO, Tuple, Union
 
 import numpy as np
 import torch
+from matplotlib import pyplot as plt
 from stable_baselines3.common.logger import (
     CSVOutputFormat,
     Figure,
@@ -19,6 +22,8 @@ from stable_baselines3.common.logger import (
 from stable_baselines3.common.logger import Logger as SB3Logger
 from stable_baselines3.common.logger import TensorBoardOutputFormat, Video
 from tqdm import tqdm
+
+from common.utils import dump_yaml
 
 wandb = None
 
@@ -108,27 +113,36 @@ def make_output_format(_format: str, log_dir: str, log_suffix: str = "") -> KVWr
     os.makedirs(log_dir, exist_ok=True)
     if _format == "stdout":
         return InlineOutputFormat(sys.stdout)
-    elif _format == "log":
+    if _format == "log":
         return HumanOutputFormat(os.path.join(log_dir, f"log{log_suffix}.txt"))
-    elif _format == "json":
+    if _format == "json":
         return JSONOutputFormat(os.path.join(log_dir, f"progress{log_suffix}.json"))
-    elif _format == "csv":
+    if _format == "csv":
         return CSVOutputFormat(os.path.join(log_dir, f"progress{log_suffix}.csv"))
-    elif _format == "tensorboard":
+    if _format == "tensorboard":
         return TensorBoardOutputFormat(log_dir)
-    elif _format == "wandb":
+    if _format == "wandb":
         return WandbOutputFormat()
 
-    else:
-        raise ValueError(f"Unknown format specified: {_format}")
+    raise ValueError(f"Unknown format specified: {_format}")
 
 
 class Logger(SB3Logger):
-    def __init__(self, args_cli, log_root="logs", log_folder=None):
+    logger_context: ContextVar = ContextVar("logger", default=None)
+
+    @staticmethod
+    def get_logger():
+        logger = Logger.logger_context.get()
+        if logger is None:
+            print("Logger not initialized")
+            logger = Logger()
+        return logger
+
+    def __init__(self, args_cli=None, log_root="logs", log_folder=None):
         # self.dt = args_cli.dt
-        self.device = args_cli.device
-        self.tb = args_cli.tensorboard
-        self.wb = args_cli.wandb
+        self.device = args_cli.device if args_cli else "cpu"
+        self.tb = args_cli.tensorboard if args_cli else False
+        self.wb = args_cli.wandb if args_cli else False
         self.state_log = defaultdict(list)
         self.rew_log = defaultdict(list)
         self.num_episodes = 0
@@ -152,32 +166,35 @@ class Logger(SB3Logger):
                 assert wandb is not None, "wandb is not installed, you can use `pip install wandb` to do so"
 
             resume_id = None
-            if os.path.exists("wandb") and args_cli.resume:
+            # If wandb_run is explicitly provided, use it directly (for sweep child or explicit resume)
+            if args_cli.wandb_run and args_cli.wandb_run != "-1":
+                resume_id = args_cli.wandb_run
+            elif os.path.exists("wandb") and args_cli.resume:
+                # Auto-detect last run from wandb folder
                 wandb_logs = sorted(
                     filter(lambda x: "run-" in x, os.listdir("wandb")),
                     key=lambda x: os.path.getmtime(os.path.join("wandb", x)),
                 )
                 if args_cli.wandb_run == "-1" and len(wandb_logs) > 0:
                     resume_id = wandb_logs[-1].split("-")[-1]
-                elif args_cli.wandb_run != "-1":
-                    resume_id = args_cli.wandb_run
-            wandb.init(
-                project="CroSTAta",
-                id=resume_id,
-                resume=resume_id is not None,
-                allow_val_change=True,
-                name=args_cli.experiment_name,
-            )
+            wandb.init(settings=wandb.Settings(start_method="thread"), project="army", id=resume_id, resume=resume_id is not None, allow_val_change=True, name=args_cli.experiment_name)
 
         # setup superclass (StableBaseline3 Logger)
         output_formats = [make_output_format(f, self.log_dir, "") for f in format_strings]
         super().__init__(self.log_dir, output_formats)
+
+        self.logger_context.set(self)
 
     def clear(self):
         self.name_to_value.clear()
         self.name_to_count.clear()
         self.name_to_excluded.clear()
         self.timer_results.clear()
+
+    def log_hp(self, hp_set: dict, path: str):
+        dump_yaml(path, hp_set)
+        if self.wb:
+            wandb.config.update(hp_set, allow_val_change=True)
 
     def start_timer(self, id: str):
         """Start a timer with the given ID"""
@@ -191,32 +208,6 @@ class Logger(SB3Logger):
         self.timer_results[id] = elapsed / div
         del self.timers[id]
         return elapsed
-
-    def log_rewards(self, envs_rewards, envs_lengths, step):
-        pass
-        # if self.tb:
-        #     self.writer.add_scalar('Train/mean_reward', statistics.mean(envs_rewards), step)
-        #     self.writer.add_scalar('Train/mean_episode_length', statistics.mean(envs_lengths), step)
-        # if self.wb:
-        #     wandb.log({'Train/mean_reward': statistics.mean(envs_rewards)}, step)
-        #     wandb.log({'Train/mean_episode_length': statistics.mean(envs_lengths)}, step)
-
-    def log_episode(self, ep_dict, step):
-        pass
-        # for key in ep_dict[0]:
-        #     infotensor = torch.tensor([], device=self.device)
-        #     for ep_info in ep_dict:
-        #         # Handle scalar and zero dimensional tensor infos
-        #         if not isinstance(ep_info[key], torch.Tensor):
-        #             ep_info[key] = torch.Tensor([ep_info[key]])
-        #         if len(ep_info[key].shape) == 0:
-        #             ep_info[key] = ep_info[key].unsqueeze(0)
-        #         infotensor = torch.cat((infotensor, ep_info[key].to(self.device)))
-        #     value = torch.mean(infotensor)
-        #     if self.tb:
-        #         self.writer.add_scalar('Episode/' + key, value, step)
-        #     if self.wb:
-        #         wandb.log({'Episode/' + key: value}, step)
 
     def dump(self, step: int = 0):
         # edit the rew and state dict at necessity

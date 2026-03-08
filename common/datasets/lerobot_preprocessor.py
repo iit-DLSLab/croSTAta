@@ -29,6 +29,7 @@ class LerobotPreprocessor(Preprocessor):
         super().__init__(**kwargs)
 
         self.use_delta_joint_actions = use_delta_joint_actions
+        self.prompt_generator = None
 
         # The expected cameras names
         self.expected_image_keys = [

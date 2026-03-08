@@ -2,6 +2,7 @@
 
 import numpy as np
 import torch
+from lerobot.datasets.factory import resolve_delta_timestamps
 from lerobot.datasets.lerobot_dataset import (
     LeRobotDataset,
     LeRobotDatasetMetadata,
@@ -10,7 +11,12 @@ from lerobot.datasets.lerobot_dataset import (
 from lerobot.datasets.transforms import ImageTransforms
 from torch.utils.data import DataLoader as TorchDataLoader
 
-from common.utils import IMAGENET_STATS, DictObj
+from common.utils import DictObj
+
+IMAGENET_STATS = {
+    "mean": [[[0.485]], [[0.456]], [[0.406]]],  # (c,1,1)
+    "std": [[[0.229]], [[0.224]], [[0.225]]],  # (c,1,1)
+}
 
 
 class DataLoader(TorchDataLoader):
@@ -50,6 +56,7 @@ class DataLoader(TorchDataLoader):
             "left_pts_2d_is_pad",
             "right_pts_2d_is_pad",
             "state",
+            "privileged",
             "image",
             "wrist_image",
             "expert_mask",
@@ -66,8 +73,6 @@ class DataLoader(TorchDataLoader):
             generator=generator,
             persistent_workers=persistent_workers and num_workers > 0,
         )
-        # sampler=None,  # EpisodeAwareSampler
-        # pin_memory=args_cli.device != "cpu",
 
     def _collate_fn(self, batch: List[Dict]) -> Dict:
         """
@@ -100,10 +105,10 @@ class DataLoader(TorchDataLoader):
                     # for non-tensor types, just collect them
                     result["obs"][obs_key] = [item[k] for item in batch]
             # Handle existing observation keys
-            elif k == "obs" and isinstance(batch[0][k], dict):
+            elif (k == "obs" or k == "observation") and isinstance(batch[0][k], dict):
                 # if observation is already a dict, merge its contents
                 for item_idx, item in enumerate(batch):
-                    for sub_key, value in item["obs"].items():
+                    for sub_key, value in item[k].items():
                         if sub_key not in result["obs"]:
                             if isinstance(value, torch.Tensor):
                                 result["obs"][sub_key] = [None] * len(batch)

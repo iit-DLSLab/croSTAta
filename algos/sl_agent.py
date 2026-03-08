@@ -15,33 +15,30 @@ import torch
 from accelerate import Accelerator
 from accelerate.utils import GradientAccumulationPlugin
 from gymnasium import spaces
-from imitation.algorithms import base
-from imitation.data import types
 from stable_baselines3.common.policies import BasePolicy
 from stable_baselines3.common.type_aliases import GymEnv, MaybeCallback, Schedule
 from stable_baselines3.common.vec_env import VecEnv
+from torch.nn import functional as F
 
+from algos.base.demonstration_algorithm import DemonstrationAlgorithm
+from algos.arch.dec_transformer_policy import DecoderOnlyTransformerPolicy
 from algos.arch.lstm_policy import LSTMPolicy
 from algos.arch.tcn_policy import TCNPolicy
 from algos.arch.transformer_policy import TransformerPolicy
-from algos.base.demonstration_algorithm import DemonstrationAlgorithm
 from common.callbacks import BaseCallback
-from common.datasets.lerobot_preprocessor import (  # noqa: F401,F403
-    Lerobot_2_Agent,
-    LerobotPreprocessor,
-)
-from common.envs.gym_preprocessor import Gym_2_Agent, GymPreprocessor  # noqa: F401,F403
-from common.envs.maniskill_preprocessor import Maniskill_2_Agent  # noqa: F401,F403
-from common.inference_agent import InferenceInterface
+from common.datasets import *  # noqa: F403
+from common.envs import *  # noqa: F403
+from common.inference_interface import InferenceInterface
+from common.preprocessor import Preprocessor
 from common.utils import create_spaces_from_cfg
 
 SelfSL = TypeVar("SelfSL", bound="SL")
 
 
 class SL(DemonstrationAlgorithm, InferenceInterface):
-    """Supervised Learning (SL) generic implementation where the loss is demanded to the policy"""
-
+    """Generic implementation of supervised learning (SL) with policy-defined loss implementation"""
     policy_aliases: ClassVar[dict[str, type[BasePolicy]]] = {
+        "DecoderOnlyTransformerPolicy": DecoderOnlyTransformerPolicy,
         "TransformerPolicy": TransformerPolicy,
         "LSTMPolicy": LSTMPolicy,
         "TCNPolicy": TCNPolicy,
@@ -53,65 +50,87 @@ class SL(DemonstrationAlgorithm, InferenceInterface):
         env: Optional[Union[GymEnv, str]] = None,
         ds_input_shapes: Optional[Dict[str, Any]] = None,
         ds_output_shapes: Optional[Dict[str, Any]] = None,
-        learning_rate: Union[float, Schedule] = 3e-4,
+        lr_value: Union[float, Schedule] = 3e-4,
         lr_scheduler: Optional[str] = None,
         lr_warmup_fraction: Optional[float] = None,
         lr_linear_end_value: Optional[float] = 0,
         lr_linear_end_fraction: Optional[float] = 0.05,
         batch_size: int = 32,
         n_epochs: int = 32,
-        demo_data_loader: Optional[torch.utils.data.DataLoader] = None,
+        demonstrations_data_loader: Optional[torch.utils.data.DataLoader] = None,
         val_data_loader: Optional[torch.utils.data.DataLoader] = None,
-        demonstrations: Optional[base.AnyTransitions] = None,
-        val_demonstrations: Optional[base.AnyTransitions] = None,
-        ent_coef: float = 1e-3,
-        l2_coef: float = 0.0,
-        weight_decay: float = 0.0,
+        demonstrations: Optional[torch.utils.data.Dataset] = None,
+        val_demonstrations: Optional[torch.utils.data.Dataset] = None,
+        mse_coef: float = 1.0,
         gradient_accumulation_steps: int = 1,
         mixed_precision: Optional[str] = None,
         max_grad_norm: Optional[float] = None,
-        preprocessor_class: Union[Type[GymPreprocessor], Type[LerobotPreprocessor]] = None,
+        preprocessor_class: Union[Type[Preprocessor]] = None,  # noqa: F405
         preprocessor_kwargs: Optional[Dict[str, Any]] = None,
         tensorboard_log: Optional[str] = None,
         policy_kwargs: Optional[Dict[str, Any]] = None,
         verbose: int = 0,
         seed: Optional[int] = None,
-        device: Union[str, torch.device] = "auto",
+        device: Union[torch.device, str] = "auto",
         _init_setup_model: bool = True,
     ):
         """
-        Builds BC.
+        Builds SL.
 
-        :param policy: a Stable Baselines3 policy; if unspecified,
-            defaults to `FeedForward32Policy`.
-        :param env: The environment to learn from (if registered in Gym, can be str)
-        :param learning_rate: The learning rate, it can be a function
-            of the current progress remaining (from 1 to 0)
+        :param policy: A Stable Baselines3 policy.
+        :param env: The environment to learn from (if registered in Gym, can be str).
+            Defaults to None.
+        :param ds_input_shapes: Dataset input space definition: mapping between input names to their expected
+            shapes. Defaults to None.
+        :param ds_output_shapes: Dataset output space definition: mapping between output names to their expected
+            shapes. Defaults to None.
+        :param lr_value: The learning rate, it can be a constant or a function
+            of the current progress remaining (from 1 to 0). Defaults to 3e-4.
+        :param lr_scheduler: Type of learning rate scheduler to use (e.g., 'constant', 'linear', 'cosine', ...). Defaults to None.
+        :param lr_warmup_fraction: Fraction of total training steps to use for learning
+            rate warmup. Defaults to None.
+        :param lr_linear_end_value: The final value of the learning rate if using a
+            linear decay. Defaults to 0.
+        :param lr_linear_end_fraction: The fraction of total steps at which the linear
+            decay should reach its end value. Defaults to 0.05.
         :param batch_size: The number of samples in each batch of expert data.
-        :param n_epochs:
+            Defaults to 32.
+        :param n_epochs: The number of epochs to train for. Defaults to 32.
+        :param demonstrations_data_loader: PyTorch DataLoader for training
+            demonstrations. Defaults to None.
+        :param val_data_loader: PyTorch DataLoader for validation
+            demonstrations. Defaults to None.
         :param demonstrations: Demonstrations from an expert (optional). Transitions
             expressed directly as a `types.TransitionsMinimal` object, a sequence
-            of trajectories, or an iterable of transition batches (mappings from
-            keywords to arrays containing observations, etc).
-        :param val_demonstrations: validation demonstrations (optional).
-        :param ent_coef: scaling applied to the policy's entropy regularization.
-        :param l2_coef: scaling applied to the policy's L2 regularization.
-        :param tensorboard_log: the log location for tensorboard (if None, no logging)
-        :param policy_kwargs: additional arguments to be passed to the policy on creation
-        :param verbose: Verbosity level: 0 for no output, 1 for info messages (such as device or wrappers used),
-            2 for debug messages
-        :param seed: Seed for the pseudo random generators
-        :param device: name/identity of device to place policy on.
-
-        Raises:
-            ValueError: If `weight_decay` is specified in `optimizer_kwargs` (use the
-                parameter `l2_coef` instead)
+            of trajectories, or a PyTorch Dataset. Defaults to None.
+        :param val_demonstrations: Validation demonstrations (optional). Defaults to None.
+        :param mse_coef: Scaling applied to the policy's MSE loss.
+            Defaults to 1.0.
+        :param gradient_accumulation_steps: Number of steps to accumulate gradients
+            before performing an optimizer update. Defaults to 1.
+        :param mixed_precision: Precision mode for training (e.g., 'fp16', 'bf16').
+            Defaults to None.
+        :param max_grad_norm: The maximum value for the gradient clipping.
+            Defaults to 1.0.
+        :param preprocessor_class: Class used to preprocess observations/actions before
+            passing them to the policy. Defaults to None.
+        :param preprocessor_kwargs: Keyword arguments for the preprocessor
+            initialization. Defaults to None.
+        :param tensorboard_log: The log location for TensorBoard (if None, no logging).
+            Defaults to None.
+        :param policy_kwargs: Arguments to be passed to the policy on creation. Defaults to None.
+        :param verbose: Verbosity level: 0 for no output, 1 for info messages (such as device or wrappers used), 2 for debug messages. Defaults to 0.
+        :param seed: Seed for the pseudo random generators. Defaults to None.
+        :param device: Device (cpu, cuda, ...) on which the code should be run.
+        Setting it to auto, the code will be run on the GPU if possible.
+        :param _init_setup_model: Whether to build the network at the creation of the instance. Defaults to True.
         """
-        self.demo_data_loader: Optional[Iterable[types.TransitionMapping]] = demo_data_loader
-        self.val_data_loader: Optional[Iterable[types.TransitionMapping]] = val_data_loader
+        self.demonstrations_data_loader: Optional[Iterable] = demonstrations_data_loader
+        self.val_data_loader: Optional[Iterable] = val_data_loader
         self.batch_size = batch_size
         self.num_envs = batch_size
         self.n_epochs = n_epochs
+        self.mse_coef = mse_coef
         self.max_grad_norm = max_grad_norm
         self.gradient_accumulation_steps = gradient_accumulation_steps
         self.mixed_precision = mixed_precision
@@ -123,7 +142,7 @@ class SL(DemonstrationAlgorithm, InferenceInterface):
         super().__init__(
             policy=policy,
             env=env,
-            learning_rate=learning_rate,
+            lr_value=lr_value,
             lr_scheduler=lr_scheduler,
             lr_warmup_fraction=lr_warmup_fraction,
             lr_linear_end_value=lr_linear_end_value,
@@ -150,20 +169,16 @@ class SL(DemonstrationAlgorithm, InferenceInterface):
         if self.device.type == torch.device("cuda").type:
             torch.backends.cuda.matmul.allow_tf32 = True
 
-        if self.demo_data_loader is None and self.demonstrations is not None:
+        if self.demonstrations_data_loader is None and self.demonstrations is not None:
             self.set_demonstrations(self.demonstrations, self.val_demonstrations)
 
         ds_observation_space, ds_action_space = create_spaces_from_cfg(self.ds_input_shapes, self.ds_output_shapes)
 
         if self.preprocessor_class is not None:
             self.preprocessor = (
-                eval(self.preprocessor_class) if isinstance(self.preprocessor_class, str) else self.preprocessor_class
-            )(
+                eval(self.preprocessor_class) if isinstance(self.preprocessor_class, str) else self.preprocessor_class)(
                 observation_space=self.env.observation_space if self.env is not None else ds_observation_space,
-                action_space=self.env.action_space if self.env is not None else ds_action_space,
-                device=self.device,
-                **self.preprocessor_kwargs,
-            )
+                action_space=self.env.action_space if self.env is not None else ds_action_space, device=self.device, **self.preprocessor_kwargs)
             self.observation_space = self.preprocessor.proc_observation_space
             self.action_space = self.preprocessor.proc_action_space
         else:
@@ -174,26 +189,27 @@ class SL(DemonstrationAlgorithm, InferenceInterface):
         self.policy = self.policy_class(
             self.observation_space,
             self.action_space,
-            self.lr,
+            self.lr_schedule,
             **self.policy_kwargs,
         ).to(self.device)
 
+        self.count_parameters()
+
         # Setup Accelerate support
-        assert (
-            self.batch_size % self.gradient_accumulation_steps == 0
-            or self.batch_size / self.gradient_accumulation_steps < 1
-        ), "The batch size should be divisible by the number of gradient accumulation steps."
+        assert self.batch_size%self.gradient_accumulation_steps == 0 or self.batch_size/self.gradient_accumulation_steps<1, "The batch size should be divisible by the number of gradient accumulation steps."
         self.accelerator = Accelerator(
-            gradient_accumulation_plugin=GradientAccumulationPlugin(
-                sync_with_dataloader=self.batch_size / self.gradient_accumulation_steps >= 1,
-                num_steps=self.gradient_accumulation_steps,
-            ),
+            gradient_accumulation_plugin=GradientAccumulationPlugin(sync_with_dataloader=self.batch_size/self.gradient_accumulation_steps>=1, num_steps=self.gradient_accumulation_steps),
             mixed_precision=self.mixed_precision,
             cpu=torch.device("cpu") == self.device,
         )
-        self.policy, self.demo_data_loader, self.policy.optimizer = self.accelerator.prepare(
-            self.policy, self.demo_data_loader, self.policy.optimizer
-        )
+        self.policy, self.demonstrations_data_loader, self.policy.optimizer = self.accelerator.prepare(self.policy, self.demonstrations_data_loader, self.policy.optimizer)
+
+    def count_parameters(self) -> int:
+        """Count and print the number of trainable and total parameters of the policy."""
+        total = sum(p.numel() for p in self.policy.parameters())
+        trainable = sum(p.numel() for p in self.policy.parameters() if p.requires_grad)
+        print(f"Policy parameters: {trainable:,} trainable / {total:,} total")
+        return trainable
 
     def process_obs(self, *args, **kwargs):
         return self.preprocessor(*args, **kwargs) if self.preprocessor else (*args, *kwargs)
@@ -201,7 +217,9 @@ class SL(DemonstrationAlgorithm, InferenceInterface):
     def process_out_actions(self, *args, **kwargs):
         return self.preprocessor.forward_post(*args, **kwargs) if self.preprocessor else (*args, *kwargs)
 
-    def predict_rollout(self, env: VecEnv, callback: Optional[BaseCallback], n_episodes: int) -> Tuple[float, int]:
+    def predict_rollout(
+        self, env: VecEnv, callback: Optional[BaseCallback], n_episodes: int
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Collect a single rollout for prediction/evaluation.
 
@@ -227,10 +245,7 @@ class SL(DemonstrationAlgorithm, InferenceInterface):
         while not (episodes_completed >= n_episodes).all():
 
             with torch.no_grad():
-                actions = self.policy.predict_batch(last_obs)
-                # if current_lengths<=15:  # for analysis
-                #     actions = actions*0
-
+                actions = self.policy.predict_seq(last_obs) if hasattr(self.policy, "predict_seq") else self.policy.predict(last_obs)
                 actions = self.process_out_actions(actions)
 
             obs, rewards, dones, infos = env.step(actions)
@@ -247,9 +262,8 @@ class SL(DemonstrationAlgorithm, InferenceInterface):
             successes += dones * infos["success"].to(dones.device)
             episodes_completed += completed_mask
 
-            if torch.any(dones):
-                if hasattr(self.policy, "reset_memory"):
-                    self.policy.reset_memory(dones)
+            if torch.any(dones) and hasattr(self.policy, "reset"):
+                self.policy.reset()
 
             # Reset current episode trackers where episodes are done
             current_rewards *= ~dones
@@ -269,7 +283,7 @@ class SL(DemonstrationAlgorithm, InferenceInterface):
 
         return mean_success, mean_rewards, mean_lengths
 
-    def train(self, batch):
+    def train(self, batch) -> None:
         """Train on a single batch of demonstrations.
 
         Args:
@@ -287,6 +301,7 @@ class SL(DemonstrationAlgorithm, InferenceInterface):
 
         with self.accelerator.accumulate(self.policy):
             obs, actions = self.process_obs(observations=batch["obs"], actions=batch["actions"])
+
             # Run the batch and compute loss
             loss_dict = self.policy.compute_loss(obs, actions)
 
@@ -305,7 +320,7 @@ class SL(DemonstrationAlgorithm, InferenceInterface):
 
         self.logger.stop_timer("s/batch", div=len(batch["obs"]))
 
-    def test(self, batch, init_logs=True):
+    def test(self, batch, init_logs=True) -> None:
         """Train on a single batch of demonstrations.
 
         Args:
@@ -354,10 +369,4 @@ class SL(DemonstrationAlgorithm, InferenceInterface):
         return state_dicts, []
 
     def _excluded_save_params(self) -> List[str]:
-        return [
-            "demo_data_loader",
-            "val_data_loader",
-            "demonstrations",
-            "observation_space",
-            "action_space",
-        ] + super()._excluded_save_params()
+        return ["demonstrations_data_loader", "val_data_loader", "demonstrations", "observation_space", "action_space"]+super()._excluded_save_params()

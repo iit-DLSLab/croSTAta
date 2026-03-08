@@ -1,10 +1,10 @@
-from typing import Any, Dict, Union
+from typing import Any, Dict, Tuple, Union
 
 import numpy as np
 import torch
 import torch.nn.functional as F
+from gym.spaces import MultiDiscrete
 from gymnasium import spaces
-from gymnasium.spaces import MultiDiscrete
 
 from common.preprocessor import Preprocessor
 
@@ -17,13 +17,7 @@ class GymPreprocessor(Preprocessor):
     Decoding output: (opt) superclass operations (policy-specific) -> De-normalize -> Postprocess
     """
 
-    def __init__(
-        self,
-        squash_output: bool = False,
-        drop_images: bool = False,
-        discrete_actions: Union[bool, int] = False,
-        **kwargs,
-    ):
+    def __init__(self, squash_output: bool = False, drop_images: bool = False, discrete_actions: Union[bool, int] = False, **kwargs):
         """
         Initialize the normalizer.
 
@@ -42,38 +36,26 @@ class GymPreprocessor(Preprocessor):
         self.action_space_high = torch.tensor(self.action_space.high, device=self.device)
         self.action_space_low = torch.tensor(self.action_space.low, device=self.device)
 
-        if not self.drop_images and "images" in self.observation_space.spaces:
+        if isinstance(self.observation_space, spaces.Box):
+            self.proc_observation_space = self.observation_space
+        elif not self.drop_images and "images" in self.observation_space.spaces:
             if isinstance(self.observation_space["images"], spaces.Box):
-                self.proc_observation_space = spaces.Dict(
-                    {"state": self.observation_space["state"], "images": self.observation_space["images"]}
-                )
+                self.proc_observation_space = spaces.Dict({
+                    "state": self.observation_space["state"],
+                    "images": self.observation_space["images"]})
             else:
-                self.proc_observation_space = spaces.Dict(
-                    {
-                        "state": self.observation_space["state"],
-                        "images": (
-                            spaces.Box(
-                                low=0,
-                                high=255,
-                                shape=(
-                                    sum([cam_img.shape[2] for cam_img in self.observation_space["images"].values()]),
-                                    *list(self.observation_space["images"].values())[0].shape[:2],
-                                ),
-                                dtype=np.uint8,
-                            )
-                            if len(self.observation_space["images"].values())
-                            else spaces.Box(low=0, high=255, shape=(0, 0, 0), dtype=np.uint8)
-                        ),
-                    }
-                )
+                self.proc_observation_space = spaces.Dict({
+                    "state": self.observation_space["state"],
+                    "images": spaces.Box(low=0, high=255, shape=(
+                        sum([cam_img.shape[2] for cam_img in self.observation_space["images"].values()]),
+                        *list(self.observation_space["images"].values())[0].shape[:2]), dtype=np.uint8) if len(self.observation_space["images"].values()) else spaces.Box(low=0, high=255, shape=(0, 0, 0), dtype=np.uint8)})
         else:
             self.proc_observation_space = self.observation_space["state"]
 
         if discrete_actions:
             self.n_tokens_per_dim = discrete_actions
             self.proc_action_space = MultiDiscrete(
-                [self.n_tokens_per_dim] * self.action_space.shape[0]
-            )  # 7 dimensions * `n_tokens_per_dim` tokens each
+                [self.n_tokens_per_dim] * self.action_space.shape[0])  # joint-dimensions * `n_tokens_per_dim` tokens each
         else:
             self.proc_action_space = self.action_space
 
@@ -92,6 +74,8 @@ class GymPreprocessor(Preprocessor):
         processed_obs = {}
         for key, _obs in observations.items():
             if "images" in key:
+                if self.drop_images:
+                    continue
                 if isinstance(_obs, dict):  # handle dictionary of images
                     processed_images = {}
                     for cam_name, img in _obs.items():
@@ -106,6 +90,7 @@ class GymPreprocessor(Preprocessor):
                                 img = img.float() / 255.0
                             img = img.float() * 2.0 - 1.0
                         if self.resize_images:
+                            assert img.dtype != torch.uint8, "Resizing can not be performed of uint8 data type. Consider setting `normalize_images` true."
                             img = F.interpolate(img, size=self.resize_images, mode="bilinear", align_corners=False)
                         processed_images[cam_name] = img.to(self.device)
                     processed_obs[key] = processed_images
@@ -149,9 +134,7 @@ class GymPreprocessor(Preprocessor):
 
         return observations
 
-    def forward_post(
-        self, actions: Union[torch.Tensor, Dict[str, torch.Tensor]]
-    ) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
+    def forward_post(self, actions: Union[torch.Tensor, Dict[str, torch.Tensor]]) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
         """
         Action processing on the output of the model. Operation follows in reverse the steps of processing step: un-normalize and post-processing operations back to environment format.
         """
@@ -176,13 +159,11 @@ class Gym_2_Agent(GymPreprocessor):
 
         super().__init__(**kwargs)
 
-        self.proc_observation_space = spaces.Dict(
-            {
-                "privileged": spaces.Box(low=-1, high=1, shape=(25,), dtype=np.float32),
-                "state": spaces.Box(low=-10, high=10, shape=(9,), dtype=np.float32),
-                "images": spaces.Box(low=-1, high=1, shape=(2, 3, 94, 94), dtype=np.float32),
-            }
-        )
+        self.proc_observation_space = spaces.Dict({
+            "privileged": spaces.Box(low=-1, high=1, shape=(0,), dtype=np.float32),
+            "state": spaces.Box(low=-10, high=10, shape=self.observation_space["state"].shape, dtype=np.float32),
+            "images": spaces.Box(low=-1, high=1, shape=(2, 3, 94, 94), dtype=np.float32),
+        })
 
     def _prepare_action(self, action=None):
         """
@@ -199,19 +180,15 @@ class Gym_2_Agent(GymPreprocessor):
             action = torch.tensor(action, device=self.device)
 
         # Ensure correct shape
-        if action.dim() == 2:
-            # Already has time dimension
+        if action.dim() == 2:  # Already has time dimension
             pass
-        else:
-            # Add time dimension if missing
+        else:  # Add time dimension if missing
             action = action.unsqueeze(0)
 
         n_action_dims = action.shape[-1]
 
         # Verify action dimensions
-        assert (
-            n_action_dims <= self.max_action_dim
-        ), f"Action dim {n_action_dims} exceeds max allowed {self.max_action_dim}."
+        assert n_action_dims <= self.max_action_dim, f"Action dim {n_action_dims} exceeds max allowed {self.max_action_dim}."
 
         # Pad the channel dimension
         pad_size = self.max_action_dim - n_action_dims
@@ -239,9 +216,7 @@ class Gym_2_Agent(GymPreprocessor):
     #     # pass through
     #     return actions
 
-    def forward_post(
-        self, actions: Union[torch.Tensor, Dict[str, torch.Tensor]]
-    ) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
+    def forward_post(self, actions: Union[torch.Tensor, Dict[str, torch.Tensor]]) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
         assert isinstance(self.action_space, spaces.Box), "Processing implemented only for `Box` action space"
 
         actions = super().forward_post(actions)

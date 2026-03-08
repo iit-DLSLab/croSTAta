@@ -46,7 +46,7 @@ class LSTMPolicy(BasePolicy):
         self,
         observation_space: spaces.Space,
         action_space: spaces.Space,
-        lr_schedule: Schedule,
+        lr_schedule: Union[float, Schedule],
         dim_model: int = 512,
         lstm_hidden: int = 512,
         n_lstm_layers: int = 2,
@@ -67,6 +67,7 @@ class LSTMPolicy(BasePolicy):
             optimizer_class=optimizer_class,
             optimizer_kwargs=optimizer_kwargs,
         )
+
         self.dim_model = dim_model
         self.lstm_hidden = lstm_hidden
         self.n_lstm_layers = n_lstm_layers
@@ -166,7 +167,7 @@ class LSTMPolicy(BasePolicy):
 
         joint_deltas = self.forward_batch({"state": state, "images": images})
 
-        mse_loss = F.mse_loss(joint_deltas, actions, reduction="none")
+        mse_loss = F.mse_loss(joint_deltas.squeeze(), actions.squeeze(), reduction="none")
         mse_mask = (
             torch.logical_and(obs["expert_mask"], ~obs["action_is_pad"])
             if "expert_mask" in obs
@@ -202,7 +203,7 @@ class LSTMPolicy(BasePolicy):
 
         return self.predict_batch(obs)
 
-    def reset_memory(self, dones=None):
+    def reset(self):
         self.past_state = deque(maxlen=self.action_horizon - 1)
         self.past_img = deque(maxlen=self.action_horizon - 1)
         self.counter = 0
@@ -212,7 +213,7 @@ class LSTMPolicy(BasePolicy):
         self.is_masking = False
 
     @torch.no_grad()
-    def predict_batch(self, obs: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def predict_seq(self, obs: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Predict actions using batched sequential processing.
         Inference method that maintains a queue of past observations and recomputes the entire sequence each time.
@@ -231,7 +232,7 @@ class LSTMPolicy(BasePolicy):
 
         # Queue management
         if not hasattr(self, "past_state"):
-            self.reset_memory()
+            self.reset()
 
         self.counter += 1
 
@@ -246,17 +247,16 @@ class LSTMPolicy(BasePolicy):
             self.is_masking = True
             self.masking_duration = torch.randint(self.min_mask_duration, self.max_mask_duration + 1, (1,)).item()
             self.masking_counter = 0
-
         if self.is_masking:
             self.masking_counter += 1
             images = torch.zeros_like(images)
             if self.masking_counter >= self.masking_duration:
                 self.is_masking = False
 
-        state_seq = torch.cat(list(self.past_state) + [state.float()], dim=1)
-        images_seq = torch.cat(list(self.past_img) + [images], dim=1)
+        state_seq = torch.cat(list(self.past_state)+[state.float()], dim=1)
+        images_seq = torch.cat(list(self.past_img)+[images], dim=1)
 
-        if self.counter % self.skip == 0:
+        if self.counter%self.skip==0:
             self.past_state.append(state.float())
             self.past_img.append(images)
 
@@ -264,4 +264,4 @@ class LSTMPolicy(BasePolicy):
 
         self.set_training_mode(mode)
 
-        return joint_deltas[:, -1]
+        return joint_deltas[:,-1]

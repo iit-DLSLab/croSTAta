@@ -16,22 +16,12 @@ class Preprocessor(nn.Module):
     Decoding output: (opt) superclass operations (policy-specific) -> De-normalize -> Postprocess
     """
 
-    def __init__(
-        self,
-        observation_space: gym.Space,
-        action_space: gym.Space,
-        normalize_images: bool = False,
-        resize_images: Optional[tuple] = False,
-        observation_modes: Optional[Dict[str, str]] = None,
-        action_modes: Optional[Dict[str, str]] = None,
-        data_key_map: Optional[Dict[str, str]] = None,
-        stats: Optional[Dict[str, Dict[str, torch.Tensor]]] = None,
-        overwrite_stats: bool = False,
-        tokenizer=None,
-        max_token_len: int = 48,
-        task: Optional[str] = None,
-        device: torch.device = torch.device("cpu"),
-    ):
+    def __init__(self, observation_space: gym.Space, action_space: gym.Space, normalize_images: bool = False,
+                 resize_images: Optional[tuple] = False, observation_modes: Optional[Dict[str, str]] = None,
+                 action_modes: Optional[Dict[str, str]] = None, data_key_map: Optional[Dict[str, str]] = None,
+                 stats: Optional[Dict[str, Dict[str, torch.Tensor]]] = None, overwrite_stats: bool = False,
+                 tokenizer=None, max_token_len: int = 48,
+                 task: Optional[str]=None, device: torch.device = torch.device('cpu')):
         """
         Initialize the normalizer.
 
@@ -70,13 +60,8 @@ class Preprocessor(nn.Module):
         self._create_stats_buffers(observation_shapes, self.observation_modes, stats, prefix="obs_")
         self._create_stats_buffers(action_shapes, self.action_modes, stats, prefix="action_")
 
-    def _create_stats_buffers(
-        self,
-        shapes: Dict[str, List[int]],
-        modes: Dict[str, str],
-        stats: Optional[Dict[str, Dict[str, torch.Tensor]]] = None,
-        prefix: str = "",
-    ) -> None:
+    def _create_stats_buffers(self, shapes: Dict[str, List[int]], modes: Dict[str, str],
+                              stats: Optional[Dict[str, Dict[str, torch.Tensor]]] = None, prefix: str = "") -> None:
         """
         Create normalization buffers for observations or actions.
 
@@ -91,9 +76,7 @@ class Preprocessor(nn.Module):
             shape_key = key if key in shapes else ""  # Handle non-dict spaces
 
             if shape_key not in shapes:
-                print(
-                    f"`{shape_key}` can be found between normalization keys but has not been found in the current observation/action space!"
-                )
+                print(f"`{shape_key}` can be found between normalization keys but has not been found in the current observation/action space!")
                 continue
 
             shape = tuple(shapes[shape_key])
@@ -106,23 +89,13 @@ class Preprocessor(nn.Module):
                     c = w  # probably not channel first... inconsistencies shouldn't be a problem since we apply preprocessing before normalization
                 shape = (c, 1, 1)  # shape invariant to height and width
 
-            assert (
-                key in self.data_key_map
-            ), f"Key `{key}` is a valid normalization key for the current observation/action space but cannot be mapped to a standard nomenclature. Add `{key}` mapping to `data_key_map` parameter."
+            assert key in self.data_key_map, f"Key `{key}` is a valid normalization key for the current observation/action space but cannot be mapped to a standard nomenclature. Add `{key}` mapping to `data_key_map` parameter."
             buffer_key = prefix + self.data_key_map[key].replace(".", "_")
 
             if mode == "mean_std":
                 if stats is not None and key in stats:
-                    mean = (
-                        torch.from_numpy(stats[key]["mean"])
-                        if isinstance(stats[key]["mean"], np.ndarray)
-                        else torch.tensor(stats[key]["mean"])
-                    )
-                    std = (
-                        torch.from_numpy(stats[key]["std"])
-                        if isinstance(stats[key]["std"], np.ndarray)
-                        else torch.tensor(stats[key]["std"])
-                    )
+                    mean = torch.from_numpy(stats[key]["mean"]) if isinstance(stats[key]["mean"], np.ndarray) else torch.tensor(stats[key]["mean"])
+                    std = torch.from_numpy(stats[key]["std"]) if isinstance(stats[key]["std"], np.ndarray) else torch.tensor(stats[key]["std"])
                 else:
                     mean = torch.zeros(shape, dtype=torch.float32, requires_grad=False)
                     std = torch.ones(shape, dtype=torch.float32, requires_grad=False)
@@ -133,16 +106,8 @@ class Preprocessor(nn.Module):
 
             elif mode == "min_max":
                 if stats is not None and key in stats:
-                    min_val = (
-                        torch.from_numpy(stats[key]["min"])
-                        if isinstance(stats[key]["min"], np.ndarray)
-                        else torch.tensor(stats[key]["min"])
-                    )
-                    max_val = (
-                        torch.from_numpy(stats[key]["max"])
-                        if isinstance(stats[key]["max"], np.ndarray)
-                        else torch.tensor(stats[key]["max"])
-                    )
+                    min_val = torch.from_numpy(stats[key]["min"]) if isinstance(stats[key]["min"], np.ndarray) else torch.tensor(stats[key]["min"])
+                    max_val = torch.from_numpy(stats[key]["max"]) if isinstance(stats[key]["max"], np.ndarray) else torch.tensor(stats[key]["max"])
                 else:
                     min_val = -torch.ones(shape, dtype=torch.float32, requires_grad=False)
                     max_val = torch.ones(shape, dtype=torch.float32, requires_grad=False)
@@ -154,10 +119,8 @@ class Preprocessor(nn.Module):
     def _check_stats_initialized(self, name: str) -> None:
         """Check if stats are initialized and raise an error if they're not."""
         if torch.isinf(getattr(self, name)).any():
-            raise ValueError(
-                f"`{name}` is infinity. You should either initialize with `stats` as an argument, "
-                "or use a pretrained model."
-            )
+            raise ValueError(f"`{name}` is infinity. You should either initialize with `stats` as an argument, "
+                             "or use a pretrained model.")
 
     def normalize_observations(self, observations: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -212,9 +175,7 @@ class Preprocessor(nn.Module):
 
         return observations
 
-    def normalize_actions(
-        self, actions: Union[torch.Tensor, Dict[str, torch.Tensor]]
-    ) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
+    def normalize_actions(self, actions: Union[torch.Tensor, Dict[str, torch.Tensor]]) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
         """
         Normalize action batch according to the specified modes.
 
@@ -258,9 +219,7 @@ class Preprocessor(nn.Module):
 
         return actions
 
-    def unnormalize_actions(
-        self, actions: Union[torch.Tensor, Dict[str, torch.Tensor]]
-    ) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
+    def unnormalize_actions(self, actions: Union[torch.Tensor, Dict[str, torch.Tensor]]) -> Union[None, torch.Tensor, Dict[str, torch.Tensor]]:
         """
         Un-normalize actions.
 
