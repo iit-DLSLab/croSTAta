@@ -1,6 +1,6 @@
-# CroSTAta: Cross-State Transition Attention Transformer for Robotic Manipulation
+# State Transition Attention for Temporally-Aware Policy Learning in Robotic Manipulation
 
-This repository contains the implementation code for **CroSTAta: Cross-State Transition Attention Transformer for Robotic Manipulation**. CroSTAta introduces a novel cross-state transition attention mechanism designed to improve robotic manipulation tasks by better capturing temporal dependencies and state transitions in sequential data.
+This repository contains the implementation code for **State Transition Attention for Temporally-Aware Policy Learning in Robotic Manipulation**. The paper introduces a novel State Transition Sttention mechanism designed to improve robotic manipulation tasks by better capturing temporal dependencies and state transitions in sequential data.
 
 <div align="center">
   <img src="docs/banner.png" alt="CroSTAta Banner" width="600">
@@ -60,9 +60,13 @@ We provide baseline and method checkpoints for all tasks at [this link](https://
 ## Cite
 
 ```bibtex
-@article{minelli2025crostata,
-  title={CroSTAta: Cross-State Transition Attention Transformer for Robotic Manipulation},
-  author={Minelli, Giovanni and Turrisi, Giulio and Barasuol, Victor and Semini, Claudio},
-  year={2025}
+@article{
+minelli2026state,
+title={State Transition Attention for Temporally-Aware Policy Learning in Robotic Manipulation},
+author={Giovanni Minelli and Giulio Turrisi and Lorenzo Amatucci and Victor Barasuol and Claudio Semini},
+journal={Transactions on Machine Learning Research},
+issn={2835-8856},
+year={2026},
+url={https://openreview.net/forum?id=TW6LI34rOs},
 }
 ```
