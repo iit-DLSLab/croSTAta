@@ -1,0 +1,57 @@
+{
+ "layers": 4,
+ "tasks": [
+  {
+   "slug": "peg",
+   "name": "PegInsertionSide",
+   "frames": 74,
+   "sim_size": [
+    960,
+    614
+   ],
+   "layer_size": [
+    1400,
+    462
+   ]
+  },
+  {
+   "slug": "stack",
+   "name": "StackCube",
+   "frames": 42,
+   "sim_size": [
+    960,
+    614
+   ],
+   "layer_size": [
+    1400,
+    462
+   ]
+  },
+  {
+   "slug": "tworobot",
+   "name": "TwoRobotStackCube",
+   "frames": 41,
+   "sim_size": [
+    960,
+    614
+   ],
+   "layer_size": [
+    1400,
+    462
+   ]
+  },
+  {
+   "slug": "g1",
+   "name": "UnitreeG1TransportBox",
+   "frames": 48,
+   "sim_size": [
+    960,
+    614
+   ],
+   "layer_size": [
+    1400,
+    462
+   ]
+  }
+ ]
+}

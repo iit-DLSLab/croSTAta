@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="State Transition Attention (STA): an attention operator that learns how past observations relate to the current one, for temporally-aware robot manipulation policies. TMLR 2026.">
+  <meta name="keywords" content="State Transition Attention, STA, imitation learning, robotic manipulation, transformer, attention, temporal masking">
+  <title>State Transition Attention for Temporally-Aware Policy Learning in Robotic Manipulation</title>
+
+  <meta property="og:title" content="State Transition Attention (STA) — TMLR 2026">
+  <meta property="og:description" content="An attention operator that learns how past observations relate to the current one, for temporally-aware manipulation policies.">
+  <meta property="og:image" content="static/videos/sta_poster.jpg">
+
+  <link href="https://fonts.googleapis.com/css?family=Google+Sans|Noto+Sans|Castoro" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bulma@0.9.4/css/bulma.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/jpswalsh/academicons@1/css/academicons.min.css">
+  <link rel="stylesheet" href="static/css/index.css">
+</head>
+<body>
+
+<section class="hero">
+  <div class="hero-body">
+    <div class="container is-max-desktop">
+      <div class="columns is-centered">
+        <div class="column has-text-centered">
+          <h1 class="title is-1 publication-title">State Transition Attention for Temporally-Aware Policy Learning in Robotic Manipulation</h1>
+          <div class="is-size-5 publication-authors">
+            <span class="author-block">Giovanni Minelli,</span>
+            <span class="author-block">Giulio Turrisi,</span>
+            <span class="author-block">Victor Barasuol,</span>
+            <span class="author-block">Claudio Semini</span>
+          </div>
+          <div class="is-size-5 publication-authors">
+            <span class="author-block">Dynamic Legged Systems Lab, Istituto Italiano di Tecnologia (IIT)</span>
+          </div>
+          <div class="is-size-5 publication-venue">Transactions on Machine Learning Research (TMLR), 2026</div>
+
+          <div class="publication-links">
+            <!-- TODO: replace XXXX with the OpenReview forum id -->
+            <span class="link-block">
+              <a href="https://openreview.net/forum?id=XXXX" class="external-link button is-normal is-rounded is-dark">
+                <span class="icon"><i class="fas fa-file-pdf"></i></span><span>Paper</span>
+              </a>
+            </span>
+            <!-- TODO: verify the arXiv id -->
+            <span class="link-block">
+              <a href="https://arxiv.org/abs/2510.00726" class="external-link button is-normal is-rounded is-dark">
+                <span class="icon"><i class="ai ai-arxiv"></i></span><span>arXiv</span>
+              </a>
+            </span>
+            <span class="link-block">
+              <a href="#video" class="button is-normal is-rounded is-dark">
+                <span class="icon"><i class="fab fa-youtube"></i></span><span>Video</span>
+              </a>
+            </span>
+            <span class="link-block">
+              <a href="https://github.com/iit-DLSLab/croSTAta" class="external-link button is-normal is-rounded is-dark">
+                <span class="icon"><i class="fab fa-github"></i></span><span>Code</span>
+              </a>
+            </span>
+            <span class="link-block">
+              <a href="#viewer" class="button is-normal is-rounded is-dark">
+                <span class="icon"><i class="fas fa-layer-group"></i></span><span>Attention viewer</span>
+              </a>
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="hero teaser" id="video">
+  <div class="container is-max-desktop">
+    <div class="hero-body">
+      <video controls muted autoplay playsinline preload="metadata" poster="static/videos/sta_poster.jpg" width="100%">
+        <source src="static/videos/sta.mp4" type="video/mp4">
+      </video>
+      <h2 class="subtitle has-text-centered">
+        <b>STA</b> lets a transformer policy weight its recent history by how each past observation relates to the present one,
+        which matters most when the current view is not enough to act: recovering from a failed grasp, or acting while the arm hides the object.
+      </h2>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container is-max-desktop">
+    <div class="columns is-centered has-text-centered">
+      <div class="column is-four-fifths">
+        <h2 class="title is-3">Abstract</h2>
+        <div class="content has-text-justified">
+          <p>
+            Imitation learning has proven effective for training robotic manipulation policies, yet the resulting policies tend to fail in the very situations that demonstrations cover least, such as recovering from a failed grasp, acting while the arm occludes the scene, or executing high-precision motions. In these situations the current observation is not sufficient to select the correct action, so the policy should rely on its history. Standard attention mechanisms, as used in transformer-based policies, give access to past observations but hold no explicit notion of how the current observation relates to the past ones.
+          </p>
+          <p>
+            We propose State Transition Attention (STA), an attention operator that learns these relations and uses them to reweight attention during action selection. We train it with a temporal masking scheme that pushes the policy to exploit its history, and we show that STA can replace standard attention in both cross-attention and self-attention formulations across simulated manipulation tasks. The performance of our approach matches standard attention when the current observation alone is sufficient to act. When it is not, it surpasses attention-based, recurrent, convolutional, and state-space baselines by up to 11% in success rate, more than doubling the success rate of a vanilla Transformer on a precision-critical insertion task. Extensive analyses show that this performance improvement is concentrated in scenarios where memory is actually required.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container is-max-desktop">
+    <h2 class="title is-3 has-text-centered">Method</h2>
+    <div class="content has-text-justified">
+      <p>
+        In standard attention, a single softmax over query–key similarities has to do two things at once: align the action with the observation at each timestep, and decide how relevant each past timestep is to the present.
+        STA keeps these two roles apart. It keeps the per-timestep alignment <span class="math">diag(QK<sup>&top;</sup>)</span> and adds a learned projection <span class="math">S</span>
+        whose products <span class="math">S<sub>t&minus;k:t</sub>S<sub>t</sub><sup>&top;</sup></span> relate the representation of each past step to that of the current one.
+        This term reweights the alignment scores, and the softmax is taken over the current timestep only, so history changes how the current observation is read instead of copying past content forward.
+      </p>
+    </div>
+    <figure class="figure">
+      <img src="static/images/attention_schema.webp" alt="Standard attention vs State Transition Attention" loading="lazy">
+      <figcaption>Computation at time <i>t</i> in the cross-attention form: (a) standard attention, (b) State Transition Attention.</figcaption>
+    </figure>
+    <div class="content has-text-justified">
+      <p>
+        STA is defined at the level of the attention operation, so it can serve as the cross-attention of an encoder–decoder Transformer or as the self-attention of a decoder-only one.
+        We train it with <b>temporal masking</b>: for a contiguous block of steps in each training window, the images are zero-masked while joint positions are kept,
+        so the policy has to recover the missing information from earlier observations.
+      </p>
+    </div>
+    <figure class="figure">
+      <img src="static/images/net.webp" alt="Encoder-decoder and decoder-only architectures with STA" loading="lazy">
+      <figcaption>The two instantiations: (a) encoder–decoder Transformer with STA as cross-attention, (b) decoder-only Transformer with STA as self-attention.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="section viewer-section" id="viewer">
+  <div class="container is-max-widescreen">
+    <h2 class="title is-3 has-text-centered">Attention Along a Rollout</h2>
+    <div class="content has-text-centered viewer-intro">
+      <p>
+        Scrub through a rollout of the encoder–decoder <b>Transformer w/ STA</b> and follow how its state-transition scores evolve in each of the four decoder layers.
+        Use <kbd>&larr;</kbd>/<kbd>&rarr;</kbd> to step and <kbd>space</kbd> to play.
+      </p>
+    </div>
+
+    <div class="tabs is-centered is-toggle is-small task-tabs" id="task-tabs"></div>
+
+    <div class="viewer" id="viewer-root">
+      <div class="viewer-controls">
+        <button class="button is-small is-dark is-rounded" id="btn-play" aria-label="Play/pause">
+          <span class="icon"><i class="fas fa-play" id="icon-play"></i></span>
+        </button>
+        <button class="button is-small is-rounded" id="btn-prev" aria-label="Previous step"><span class="icon"><i class="fas fa-step-backward"></i></span></button>
+        <input type="range" id="slider" min="0" max="0" value="0" step="1" aria-label="Timestep">
+        <button class="button is-small is-rounded" id="btn-next" aria-label="Next step"><span class="icon"><i class="fas fa-step-forward"></i></span></button>
+        <span class="frame-counter" id="frame-counter">step 0 / 0</span>
+        <div class="select is-small is-rounded">
+          <select id="speed" aria-label="Playback speed">
+            <option value="0.5">0.5&times;</option>
+            <option value="1" selected>1&times;</option>
+            <option value="2">2&times;</option>
+          </select>
+        </div>
+        <div class="buttons has-addons layer-buttons" id="layer-buttons"></div>
+      </div>
+      <progress class="progress is-small is-info" id="load-progress" value="0" max="100"></progress>
+
+      <div class="columns viewer-body" id="viewer-body">
+        <div class="column sim-col">
+          <div class="sim-frame">
+            <img id="sim-img" alt="Simulator frame">
+            <span class="sim-badge" id="sim-badge">step 0</span>
+          </div>
+        </div>
+        <div class="column layer-col" id="layer-col"></div>
+      </div>
+
+      <div class="content viewer-legend">
+        <p>
+          <b>Left panel of each layer:</b> the state-transition scores summed over state tokens, one line per attention head, across the 16-step window (timestep 0 is the oldest observation, 15 the present).
+          <b>Right panel:</b> the same scores averaged over heads, for each of the 33 state tokens (rows) and each timestep of the window (columns); darker means a higher score.
+          Each frame uses its own color and axis scale, so compare shapes across steps rather than absolute values.
+          These are an internal term of the operator: they show how STA weights its history, not which past observations cause the action.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container is-max-desktop">
+    <h2 class="title is-3 has-text-centered">Tasks</h2>
+    <figure class="figure">
+      <img src="static/images/envs.webp" alt="ManiSkill tasks" loading="lazy">
+      <figcaption>Four ManiSkill tasks with different temporal demands: <i>StackCube</i>, <i>PegInsertionSide</i>, <i>TwoRobotStackCube</i> and <i>UnitreeG1TransportBox</i> (a near-Markov control).</figcaption>
+    </figure>
+    <figure class="figure">
+      <img src="static/images/occlusion_examples.webp" alt="Occlusion examples" loading="lazy">
+      <figcaption>Occlusions that withhold task-relevant information from the cameras in the first three tasks.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container is-max-desktop">
+    <h2 class="title is-3 has-text-centered">Results</h2>
+    <figure class="figure">
+      <img src="static/images/main_results.webp" alt="Main results" loading="lazy">
+      <figcaption>Success rate over 3 seeds (100 episodes each). Both STA instantiations, trained with temporal masking, lead on the three tasks that need memory and match the strongest baselines on the near-Markov <i>UnitreeG1TransportBox</i>.</figcaption>
+    </figure>
+    <div class="columns">
+      <div class="column is-7">
+        <figure class="figure">
+          <img src="static/images/ablation_masking.webp" alt="Temporal masking study" loading="lazy">
+          <figcaption>Temporal-masking study on <i>StackCube</i>: masking lowers the standard-attention baselines and raises the STA variants, under complete and masked observations.</figcaption>
+        </figure>
+      </div>
+      <div class="column is-5">
+        <figure class="figure">
+          <img src="static/images/main_results_stack_po.webp" alt="Partial observability" loading="lazy">
+          <figcaption><i>StackCube</i> without the hand camera: STA keeps the lead when task-relevant information is structurally missing.</figcaption>
+        </figure>
+      </div>
+    </div>
+    <figure class="figure figure-narrow">
+      <img src="static/images/ablation_history.webp" alt="History length" loading="lazy">
+      <figcaption>Success rate versus the history supplied at inference: the model trained with the full window degrades only modestly as its history is shortened.</figcaption>
+    </figure>
+    <figure class="figure">
+      <img src="static/images/attention_analysis5.webp" alt="Attention pattern analysis on PegInsertionSide" loading="lazy">
+      <figcaption>State-transition scores at four phases of a <i>PegInsertionSide</i> trajectory. In the recovery phase high scores extend to earlier steps of the window, a pattern the baseline Transformers do not show.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="section" id="BibTeX">
+  <div class="container is-max-desktop content">
+    <h2 class="title">BibTeX</h2>
+    <div class="bibtex-wrap">
+      <button class="button is-small is-rounded copy-btn" id="copy-bib"><span class="icon"><i class="far fa-copy"></i></span><span>Copy</span></button>
+<pre><code id="bibtex">@article{minelli2026sta,
+  title   = {State Transition Attention for Temporally-Aware Policy Learning in Robotic Manipulation},
+  author  = {Minelli, Giovanni and Turrisi, Giulio and Barasuol, Victor and Semini, Claudio},
+  journal = {Transactions on Machine Learning Research},
+  issn    = {2835-8856},
+  year    = {2026},
+  url     = {https://openreview.net/forum?id=XXXX}
+}</code></pre>
+    </div>
+  </div>
+</section>
+
+<footer class="footer">
+  <div class="container">
+    <div class="content has-text-centered">
+      <a class="icon-link" href="https://github.com/iit-DLSLab/croSTAta"><i class="fab fa-github"></i></a>
+      <p>
+        Website template adapted from <a href="https://github.com/nerfies/nerfies.github.io">Nerfies</a>,
+        licensed under <a rel="license" href="http://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.
+      </p>
+    </div>
+  </div>
+</footer>
+
+<script src="static/js/viewer.js"></script>
+</body>
+</html>
