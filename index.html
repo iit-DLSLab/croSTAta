@@ -19,6 +19,7 @@
 </head>
 <body>
 
+<!-- ============================== header ============================== -->
 <section class="hero">
   <div class="hero-body">
     <div class="container is-max-desktop">
@@ -28,6 +29,7 @@
           <div class="is-size-5 publication-authors">
             <span class="author-block">Giovanni Minelli,</span>
             <span class="author-block">Giulio Turrisi,</span>
+            <span class="author-block">Lorenzo Amatucci,</span>
             <span class="author-block">Victor Barasuol,</span>
             <span class="author-block">Claudio Semini</span>
           </div>
@@ -37,9 +39,8 @@
           <div class="is-size-5 publication-venue">Transactions on Machine Learning Research (TMLR), 2026</div>
 
           <div class="publication-links">
-            <!-- TODO: replace XXXX with the OpenReview forum id -->
             <span class="link-block">
-              <a href="https://openreview.net/forum?id=XXXX" class="external-link button is-normal is-rounded is-dark">
+              <a href="https://openreview.net/forum?id=TW6LI34rOs" class="external-link button is-normal is-rounded is-dark">
                 <span class="icon"><i class="fas fa-file-pdf"></i></span><span>Paper</span>
               </a>
             </span>
@@ -60,8 +61,8 @@
               </a>
             </span>
             <span class="link-block">
-              <a href="#viewer" class="button is-normal is-rounded is-dark">
-                <span class="icon"><i class="fas fa-layer-group"></i></span><span>Attention viewer</span>
+              <a href="#inside" class="button is-normal is-rounded is-dark">
+                <span class="icon"><i class="fas fa-layer-group"></i></span><span>Attention explorer</span>
               </a>
             </span>
           </div>
@@ -77,41 +78,61 @@
       <video controls muted autoplay playsinline preload="metadata" poster="static/videos/sta_poster.jpg" width="100%">
         <source src="static/videos/sta.mp4" type="video/mp4">
       </video>
-      <h2 class="subtitle has-text-centered">
-        <b>STA</b> lets a transformer policy weight its recent history by how each past observation relates to the present one,
-        which matters most when the current view is not enough to act: recovering from a failed grasp, or acting while the arm hides the object.
-      </h2>
     </div>
   </div>
 </section>
 
-<section class="section">
+<!-- ============================== abstract ============================== -->
+<section class="section band" id="abstract">
   <div class="container is-max-desktop">
-    <div class="columns is-centered has-text-centered">
-      <div class="column is-four-fifths">
-        <h2 class="title is-3">Abstract</h2>
-        <div class="content has-text-justified">
-          <p>
-            Imitation learning has proven effective for training robotic manipulation policies, yet the resulting policies tend to fail in the very situations that demonstrations cover least, such as recovering from a failed grasp, acting while the arm occludes the scene, or executing high-precision motions. In these situations the current observation is not sufficient to select the correct action, so the policy should rely on its history. Standard attention mechanisms, as used in transformer-based policies, give access to past observations but hold no explicit notion of how the current observation relates to the past ones.
-          </p>
-          <p>
-            We propose State Transition Attention (STA), an attention operator that learns these relations and uses them to reweight attention during action selection. We train it with a temporal masking scheme that pushes the policy to exploit its history, and we show that STA can replace standard attention in both cross-attention and self-attention formulations across simulated manipulation tasks. The performance of our approach matches standard attention when the current observation alone is sufficient to act. When it is not, it surpasses attention-based, recurrent, convolutional, and state-space baselines by up to 11% in success rate, more than doubling the success rate of a vanilla Transformer on a precision-critical insertion task. Extensive analyses show that this performance improvement is concentrated in scenarios where memory is actually required.
-          </p>
-        </div>
+    <div class="abstract-card">
+      <h2 class="title is-3 has-text-centered">Abstract</h2>
+      <div class="content has-text-justified">
+        <p>
+          Imitation learning has proven effective for training robotic manipulation policies, yet the resulting policies tend to fail in the very situations that demonstrations cover least, such as recovering from a failed grasp, acting while the arm occludes the scene, or executing high-precision motions. In these situations the current observation is not sufficient to select the correct action, so the policy should rely on its history. Standard attention mechanisms, as used in transformer-based policies, give access to past observations but hold no explicit notion of how the current observation relates to the past ones. We propose State Transition Attention (STA), an attention operator that learns these relations and uses them to reweight attention during action selection. We train it with a temporal masking scheme that pushes the policy to exploit its history, and we show that STA can replace standard attention in both cross-attention and self-attention formulations across simulated manipulation tasks. The performance of our approach matches standard attention when the current observation alone is sufficient to act. When it is not, it surpasses attention-based, recurrent, convolutional, and state-space baselines by up to 11% in success rate, more than doubling the success rate of a vanilla Transformer on a precision-critical insertion task. Extensive analyses show that this performance improvement is concentrated in scenarios where memory is actually required.
+        </p>
       </div>
     </div>
   </div>
 </section>
 
-<section class="section">
+<!-- ============================== 1. problem ============================== -->
+<section class="section" id="problem">
   <div class="container is-max-desktop">
-    <h2 class="title is-3 has-text-centered">Method</h2>
+    <p class="step-label">1 · The problem:</p>
+    <h2 class="title is-3">When the current view is not enough</h2>
     <div class="content has-text-justified">
       <p>
-        In standard attention, a single softmax over query–key similarities has to do two things at once: align the action with the observation at each timestep, and decide how relevant each past timestep is to the present.
-        STA keeps these two roles apart. It keeps the per-timestep alignment <span class="math">diag(QK<sup>&top;</sup>)</span> and adds a learned projection <span class="math">S</span>
+        Most of a short manipulation task can be solved from the current observation alone. Within the same task, though, there are moments where it is not:
+        the gripper hides the cube it carries, the peg hides the hole it has to enter, or the two arms of a bimanual setup hide each other from the only camera.
+        After a failed grasp, the right correction also depends on how the grasp failed, which is no longer visible.
+        In these moments the policy has to draw on its recent history.
+      </p>
+    </div>
+    <figure class="figure">
+      <img src="static/images/occlusion_examples.webp" alt="Occlusion examples in StackCube, PegInsertionSide and TwoRobotStackCube" loading="lazy">
+      <figcaption>Occlusions that withhold task-relevant information from the cameras: (a) the cube under the gripper in <i>StackCube</i>, (b) the peg and its slot in <i>PegInsertionSide</i>, (c) the two arms occluding each other in <i>TwoRobotStackCube</i>.</figcaption>
+    </figure>
+    <div class="content has-text-justified">
+      <p>
+        A transformer policy already sees its history: past observations are in its context window. Standard attention, however, scores each past observation only by its similarity to the query,
+        with no explicit term for how that observation relates to the present one.
+      </p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================== 2. method ============================== -->
+<section class="section" id="method">
+  <div class="container is-max-desktop">
+    <p class="step-label">2 · The idea:</p>
+    <h2 class="title is-3">State Transition Attention</h2>
+    <div class="content has-text-justified">
+      <p>
+        In standard attention, a single softmax over query–key similarities does two jobs at once: it aligns the action with the observation at each timestep, and it decides how relevant each past timestep is to the present.
+        STA keeps these two jobs apart. It keeps the per-timestep alignment <span class="math">diag(QK<sup>&top;</sup>)</span> and adds a learned projection <span class="math">S</span>
         whose products <span class="math">S<sub>t&minus;k:t</sub>S<sub>t</sub><sup>&top;</sup></span> relate the representation of each past step to that of the current one.
-        This term reweights the alignment scores, and the softmax is taken over the current timestep only, so history changes how the current observation is read instead of copying past content forward.
+        This term reweights the alignment scores, and the values come from the current timestep only, so history changes how the current observation is read instead of copying past content forward.
       </p>
     </div>
     <figure class="figure">
@@ -120,130 +141,284 @@
     </figure>
     <div class="content has-text-justified">
       <p>
-        STA is defined at the level of the attention operation, so it can serve as the cross-attention of an encoder–decoder Transformer or as the self-attention of a decoder-only one.
-        We train it with <b>temporal masking</b>: for a contiguous block of steps in each training window, the images are zero-masked while joint positions are kept,
-        so the policy has to recover the missing information from earlier observations.
+        <b>Training with temporal masking.</b> The history-dependent moments are a small fraction of the demonstrations, so a policy trained on them has little reason to use its history.
+        For a contiguous block of steps in each training window we zero-mask the images and keep the joint positions,
+        so the policy has to recover the missing information from earlier observations. STA and this training scheme are used together: the gains reported below come from the two combined.
+      </p>
+      <p>
+        STA is defined at the level of the attention operation, so it can serve as the cross-attention of an encoder–decoder Transformer (<b>Transformer w/ STA</b>) or as the self-attention of a decoder-only one (<b>Transformer Dec-only w/ STA</b>).
       </p>
     </div>
-    <figure class="figure">
-      <img src="static/images/net.webp" alt="Encoder-decoder and decoder-only architectures with STA" loading="lazy">
-      <figcaption>The two instantiations: (a) encoder–decoder Transformer with STA as cross-attention, (b) decoder-only Transformer with STA as self-attention.</figcaption>
-    </figure>
   </div>
 </section>
 
-<section class="section viewer-section" id="viewer">
+<!-- ============================== 3. explorer ============================== -->
+<section class="section band" id="inside">
   <div class="container is-max-widescreen">
-    <h2 class="title is-3 has-text-centered">Attention Along a Rollout</h2>
-    <div class="content has-text-centered viewer-intro">
-      <p>
-        Scrub through a rollout of the encoder–decoder <b>Transformer w/ STA</b> and follow how its state-transition scores evolve in each of the four decoder layers.
-        Use <kbd>&larr;</kbd>/<kbd>&rarr;</kbd> to step and <kbd>space</kbd> to play.
-      </p>
+    <div class="narrow">
+      <p class="step-label">3 · Inside the policy</p>
+      <div class="content has-text-justified">
+        <p>
+          Pick a task, play or scrub the rollout, and <b>click a decoder layer</b> in the diagram to see the scores <span class="math">S<sub>t&minus;k:t</sub>S<sub>t</sub><sup>&top;</sup></span> that its STA cross-attention computes at the current step.
+          Keys: <kbd>&larr;</kbd>/<kbd>&rarr;</kbd> step, <kbd>space</kbd> play, <kbd>1</kbd>–<kbd>4</kbd> layer.
+        </p>
+      </div>
     </div>
 
     <div class="tabs is-centered is-toggle is-small task-tabs" id="task-tabs"></div>
 
     <div class="viewer" id="viewer-root">
-      <div class="viewer-controls">
-        <button class="button is-small is-dark is-rounded" id="btn-play" aria-label="Play/pause">
-          <span class="icon"><i class="fas fa-play" id="icon-play"></i></span>
-        </button>
-        <button class="button is-small is-rounded" id="btn-prev" aria-label="Previous step"><span class="icon"><i class="fas fa-step-backward"></i></span></button>
-        <input type="range" id="slider" min="0" max="0" value="0" step="1" aria-label="Timestep">
-        <button class="button is-small is-rounded" id="btn-next" aria-label="Next step"><span class="icon"><i class="fas fa-step-forward"></i></span></button>
-        <span class="frame-counter" id="frame-counter">step 0 / 0</span>
-        <div class="select is-small is-rounded">
-          <select id="speed" aria-label="Playback speed">
-            <option value="0.5">0.5&times;</option>
-            <option value="1" selected>1&times;</option>
-            <option value="2">2&times;</option>
-          </select>
-        </div>
-        <div class="buttons has-addons layer-buttons" id="layer-buttons"></div>
-      </div>
-      <progress class="progress is-small is-info" id="load-progress" value="0" max="100"></progress>
+      <div class="viewer-top">
+        <!-- interactive architecture -->
+        <div class="arch-col">
+          <svg id="arch" viewBox="0 0 400 604" role="group" aria-label="Encoder–decoder Transformer with STA. Click a decoder layer.">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+              </marker>
+              <marker id="arrow-sel" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" fill="#e67e22"/>
+              </marker>
+            </defs>
 
-      <div class="columns viewer-body" id="viewer-body">
-        <div class="column sim-col">
+            <!-- output -->
+            <text x="270" y="22" class="arch-label" text-anchor="middle">action <tspan font-style="italic">a</tspan><tspan baseline-shift="sub" font-size="9">t</tspan> (joint targets)</text>
+            <g class="tok-row">
+              <rect x="215" y="32" width="18" height="18" class="tok-act"/><rect x="237" y="32" width="18" height="18" class="tok-act"/>
+              <rect x="259" y="32" width="18" height="18" class="tok-act"/><rect x="281" y="32" width="18" height="18" class="tok-act"/>
+              <rect x="303" y="32" width="18" height="18" class="tok-act"/>
+            </g>
+            <line x1="270" y1="80" x2="270" y2="54" class="edge flow" marker-end="url(#arrow)"/>
+            <rect x="210" y="80" width="120" height="24" rx="4" class="box-plain"/>
+            <text x="270" y="97" class="arch-text" text-anchor="middle">MLP</text>
+
+            <!-- decoder trunk (behind the layers) -->
+            <line x1="270" y1="478" x2="270" y2="104" class="edge trunk flow"/>
+
+            <!-- state-token bus -->
+            <line x1="150" y1="462" x2="150" y2="170" class="edge bus flow"/>
+
+            <!-- decoder frame -->
+            <rect x="176" y="116" width="190" height="332" rx="10" class="dec-frame"/>
+            <text x="186" y="133" class="arch-caption">Decoder</text>
+            <text x="356" y="133" class="arch-caption" text-anchor="end">click a layer</text>
+
+            <!-- layers: generated geometry, layer 1 at the bottom -->
+            <g class="layer" data-layer="3" tabindex="0" role="button" aria-label="Layer 4">
+              <rect x="186" y="140" width="170" height="68" rx="7" class="layer-box"/>
+              <rect x="196" y="148" width="150" height="20" rx="4" class="sa-box"/>
+              <text x="271" y="162" class="arch-text small" text-anchor="middle">Self-Attn · FFN</text>
+              <rect x="196" y="176" width="150" height="24" rx="4" class="sta-box"/>
+              <text x="271" y="192" class="arch-text" text-anchor="middle">ST Attention</text>
+              <line x1="150" y1="188" x2="194" y2="188" class="edge branch" marker-end="url(#arrow)"/>
+              <text x="378" y="180" class="layer-tag" text-anchor="middle">L4</text>
+            </g>
+            <g class="layer" data-layer="2" tabindex="0" role="button" aria-label="Layer 3">
+              <rect x="186" y="216" width="170" height="68" rx="7" class="layer-box"/>
+              <rect x="196" y="224" width="150" height="20" rx="4" class="sa-box"/>
+              <text x="271" y="238" class="arch-text small" text-anchor="middle">Self-Attn · FFN</text>
+              <rect x="196" y="252" width="150" height="24" rx="4" class="sta-box"/>
+              <text x="271" y="268" class="arch-text" text-anchor="middle">ST Attention</text>
+              <line x1="150" y1="264" x2="194" y2="264" class="edge branch" marker-end="url(#arrow)"/>
+              <text x="378" y="256" class="layer-tag" text-anchor="middle">L3</text>
+            </g>
+            <g class="layer" data-layer="1" tabindex="0" role="button" aria-label="Layer 2">
+              <rect x="186" y="292" width="170" height="68" rx="7" class="layer-box"/>
+              <rect x="196" y="300" width="150" height="20" rx="4" class="sa-box"/>
+              <text x="271" y="314" class="arch-text small" text-anchor="middle">Self-Attn · FFN</text>
+              <rect x="196" y="328" width="150" height="24" rx="4" class="sta-box"/>
+              <text x="271" y="344" class="arch-text" text-anchor="middle">ST Attention</text>
+              <line x1="150" y1="340" x2="194" y2="340" class="edge branch" marker-end="url(#arrow)"/>
+              <text x="378" y="332" class="layer-tag" text-anchor="middle">L2</text>
+            </g>
+            <g class="layer" data-layer="0" tabindex="0" role="button" aria-label="Layer 1">
+              <rect x="186" y="368" width="170" height="68" rx="7" class="layer-box"/>
+              <rect x="196" y="376" width="150" height="20" rx="4" class="sa-box"/>
+              <text x="271" y="390" class="arch-text small" text-anchor="middle">Self-Attn · FFN</text>
+              <rect x="196" y="404" width="150" height="24" rx="4" class="sta-box"/>
+              <text x="271" y="420" class="arch-text" text-anchor="middle">ST Attention</text>
+              <line x1="150" y1="416" x2="194" y2="416" class="edge branch" marker-end="url(#arrow)"/>
+              <text x="378" y="408" class="layer-tag" text-anchor="middle">L1</text>
+            </g>
+
+            <!-- decoder input tokens -->
+            <g class="tok-row">
+              <rect x="215" y="466" width="18" height="18" class="tok-in"/><rect x="237" y="466" width="18" height="18" class="tok-in"/>
+              <rect x="259" y="466" width="18" height="18" class="tok-in"/><rect x="281" y="466" width="18" height="18" class="tok-in"/>
+              <rect x="303" y="466" width="18" height="18" class="tok-in"/>
+            </g>
+            <text x="270" y="500" class="arch-label" text-anchor="middle">input tokens, one per joint</text>
+            <line x1="270" y1="528" x2="270" y2="506" class="edge flow" marker-end="url(#arrow)"/>
+            <rect x="210" y="528" width="120" height="24" rx="4" class="box-plain"/>
+            <text x="270" y="545" class="arch-text" text-anchor="middle">MLP</text>
+            <text x="270" y="574" class="arch-label" text-anchor="middle">joint positions <tspan font-style="italic">p</tspan><tspan baseline-shift="sub" font-size="9">t</tspan></text>
+
+            <!-- state tokens (history) -->
+            <text x="82" y="455" class="arch-label" text-anchor="middle">state tokens</text>
+            <g class="tok-row">
+              <rect x="22"  y="462" width="12" height="12" class="tok-state"/><rect x="36"  y="462" width="12" height="12" class="tok-state"/>
+              <rect x="50"  y="462" width="12" height="12" class="tok-state"/><rect x="64"  y="462" width="12" height="12" class="tok-state"/>
+              <rect x="78"  y="462" width="12" height="12" class="tok-state"/><rect x="92"  y="462" width="12" height="12" class="tok-state"/>
+              <rect x="106" y="462" width="12" height="12" class="tok-state"/><rect x="120" y="462" width="12" height="12" class="tok-state-now"/>
+            </g>
+            <line x1="132" y1="468" x2="150" y2="468" class="edge bus"/>
+            <text x="22"  y="490" class="arch-caption">t&minus;15</text>
+            <text x="132" y="490" class="arch-caption" text-anchor="end">t</text>
+            <line x1="77" y1="526" x2="77" y2="480" class="edge flow" marker-end="url(#arrow)"/>
+
+            <!-- encoder -->
+            <rect x="14" y="510" width="126" height="50" rx="8" class="enc-frame"/>
+            <text x="22" y="506" class="arch-caption">Encoder</text>
+            <path d="M24,520 L74,514 L74,556 L24,550 Z" class="cnn"/>
+            <text x="49" y="539" class="arch-text small" text-anchor="middle">CNN</text>
+            <rect x="84" y="522" width="48" height="26" rx="4" class="box-plain"/>
+            <text x="108" y="539" class="arch-text small" text-anchor="middle">MLP</text>
+            <text x="77" y="578" class="arch-label" text-anchor="middle">images + joints</text>
+            <text x="77" y="594" class="arch-label" text-anchor="middle">steps t&minus;15 … t</text>
+            <text x="142" y="300" class="arch-caption bus-label" text-anchor="middle" transform="rotate(-90 142 300)">K, V, S from the 16-step history</text>
+          </svg>
+        </div>
+
+        <!-- rollout -->
+        <div class="sim-col">
           <div class="sim-frame">
             <img id="sim-img" alt="Simulator frame">
             <span class="sim-badge" id="sim-badge">step 0</span>
           </div>
+          <div class="viewer-controls">
+            <button class="button is-small is-dark is-rounded" id="btn-play" aria-label="Play/pause">
+              <span class="icon"><i class="fas fa-play" id="icon-play"></i></span>
+            </button>
+            <button class="button is-small is-rounded" id="btn-prev" aria-label="Previous step"><span class="icon"><i class="fas fa-step-backward"></i></span></button>
+            <input type="range" id="slider" min="0" max="0" value="0" step="1" aria-label="Timestep">
+            <button class="button is-small is-rounded" id="btn-next" aria-label="Next step"><span class="icon"><i class="fas fa-step-forward"></i></span></button>
+            <span class="frame-counter" id="frame-counter">step 0 / 0</span>
+            <div class="select is-small is-rounded">
+              <select id="speed" aria-label="Playback speed">
+                <option value="0.5">0.5&times;</option>
+                <option value="1" selected>1&times;</option>
+                <option value="2">2&times;</option>
+              </select>
+            </div>
+          </div>
+          <progress class="progress is-small is-info" id="load-progress" value="0" max="100"></progress>
         </div>
-        <div class="column layer-col" id="layer-col"></div>
+      </div>
+
+      <div class="layer-view">
+        <div class="layer-head" id="layer-head">Layer 4 · ST Attention scores at step 0</div>
+        <img id="layer-img" alt="State-transition scores of the selected layer">
       </div>
 
       <div class="content viewer-legend">
         <p>
-          <b>Left panel of each layer:</b> the state-transition scores summed over state tokens, one line per attention head, across the 16-step window (timestep 0 is the oldest observation, 15 the present).
-          <b>Right panel:</b> the same scores averaged over heads, for each of the 33 state tokens (rows) and each timestep of the window (columns); darker means a higher score.
-          Each frame uses its own color and axis scale, so compare shapes across steps rather than absolute values.
-          These are an internal term of the operator: they show how STA weights its history, not which past observations cause the action.
+          <b>Left:</b> the scores summed over state tokens, one line per attention head, across the 16-step window (timestep 0 is the oldest observation, 15 the present).
+          <b>Right:</b> the same scores averaged over heads, for each state token (rows) and each timestep of the window (columns); darker means a higher score.
+          Each step uses its own color and axis scale, so compare shapes across steps rather than absolute values.
         </p>
       </div>
     </div>
+
+    <div class="narrow reading">
+      <h3 class="title is-4">What we read in these scores</h3>
+      <div class="content has-text-justified">
+        <p>
+          In the paper we look at the last layer at four phases of a <i>PegInsertionSide</i> rollout.
+          At the start and during a first, failed grasp, high scores sit on the most recent steps of the window.
+          At the recovery grasp they extend to earlier steps, and two heads change slope toward older steps.
+          During the final insertion they move back toward recent steps. The baseline Transformers, analysed in the same way, do not show this phase-dependent pattern.
+          During the final insertion they move back toward recent steps. The baseline Transformers, analysed in the same way, do not show this phase-dependent pattern.
+        </p>
+      </div>
+      <figure class="figure">
+        <img src="static/images/attention_analysis5.webp" alt="Attention pattern analysis on PegInsertionSide" loading="lazy">
+        <figcaption>Last-layer scores at four phases of a <i>PegInsertionSide</i> rollout: start (t=4), failed grasp (t=10), recovery grasp (t=29) and insertion (t=39).</figcaption>
+      </figure>
+    </div>
   </div>
 </section>
 
-<section class="section">
+<!-- ============================== 4. results ============================== -->
+<section class="section" id="results">
   <div class="container is-max-desktop">
-    <h2 class="title is-3 has-text-centered">Tasks</h2>
+    <p class="step-label">4 · Does it help?</p>
+    <div class="content has-text-justified">
+      <p>
+        We evaluate on four ManiSkill tasks chosen to span a range of temporal demands.
+        In <i>StackCube</i>, <i>PegInsertionSide</i> and <i>TwoRobotStackCube</i>, occlusions and recoveries create moments that the current observation cannot resolve.
+        <i>UnitreeG1TransportBox</i> is a near-Markov control: the box stays visible and corrections are rarely needed.
+        All policies learn from recovery-enriched demonstrations.
+      </p>
+    </div>
     <figure class="figure">
       <img src="static/images/envs.webp" alt="ManiSkill tasks" loading="lazy">
-      <figcaption>Four ManiSkill tasks with different temporal demands: <i>StackCube</i>, <i>PegInsertionSide</i>, <i>TwoRobotStackCube</i> and <i>UnitreeG1TransportBox</i> (a near-Markov control).</figcaption>
+      <figcaption>The four tasks with their camera views.</figcaption>
     </figure>
-    <figure class="figure">
-      <img src="static/images/occlusion_examples.webp" alt="Occlusion examples" loading="lazy">
-      <figcaption>Occlusions that withhold task-relevant information from the cameras in the first three tasks.</figcaption>
-    </figure>
-  </div>
-</section>
-
-<section class="section">
-  <div class="container is-max-desktop">
-    <h2 class="title is-3 has-text-centered">Results</h2>
+    <div class="content has-text-justified">
+      <p>
+        Both STA instantiations lead on the three tasks that need memory: 71.3% and 73.3% on <i>StackCube</i> against 65.0% for the best baselines,
+        61.0% and 64.3% on <i>TwoRobotStackCube</i> against 53.3%, and 18.3% and 17.0% on <i>PegInsertionSide</i>, more than twice the vanilla Transformer (7.7%).
+        On the near-Markov <i>UnitreeG1TransportBox</i>, STA reaches the same 80–82% as the attention-based and recurrent baselines.
+      </p>
+    </div>
     <figure class="figure">
       <img src="static/images/main_results.webp" alt="Main results" loading="lazy">
-      <figcaption>Success rate over 3 seeds (100 episodes each). Both STA instantiations, trained with temporal masking, lead on the three tasks that need memory and match the strongest baselines on the near-Markov <i>UnitreeG1TransportBox</i>.</figcaption>
+      <figcaption>Success rate over 3 seeds (100 episodes each) for STA and six baselines.</figcaption>
     </figure>
-    <div class="columns">
-      <div class="column is-7">
-        <figure class="figure">
-          <img src="static/images/ablation_masking.webp" alt="Temporal masking study" loading="lazy">
-          <figcaption>Temporal-masking study on <i>StackCube</i>: masking lowers the standard-attention baselines and raises the STA variants, under complete and masked observations.</figcaption>
-        </figure>
-      </div>
-      <div class="column is-5">
-        <figure class="figure">
-          <img src="static/images/main_results_stack_po.webp" alt="Partial observability" loading="lazy">
-          <figcaption><i>StackCube</i> without the hand camera: STA keeps the lead when task-relevant information is structurally missing.</figcaption>
-        </figure>
-      </div>
+
+    <h3 class="title is-4 sub-step">STA and temporal masking work together</h3>
+    <div class="content has-text-justified">
+      <p>
+        Masking-style corruption is a known augmentation, so we also train the baselines with it on <i>StackCube</i>.
+        Without masking, all five methods fall between 58.7% and 65.3%, and STA does not separate from the vanilla Transformer.
+        With masking, the standard-attention Transformers drop (65.0% &rarr; 62.0% and 58.7% &rarr; 54.3%), the SSM rises slightly (65.0% &rarr; 67.0%), and the STA variants rise from 64.7% to 71.3% and from 65.3% to 73.3%.
+        When observations are also blanked at test time, the masked-trained STA variants keep the lead.
+      </p>
     </div>
-    <figure class="figure figure-narrow">
-      <img src="static/images/ablation_history.webp" alt="History length" loading="lazy">
-      <figcaption>Success rate versus the history supplied at inference: the model trained with the full window degrades only modestly as its history is shortened.</figcaption>
+    <figure class="figure figure-mid">
+      <img src="static/images/ablation_masking.webp" alt="Temporal masking study" loading="lazy">
+      <figcaption>Each method trained without (left) and with (right) temporal masking, evaluated under complete (solid) and partially masked (dashed) observations.</figcaption>
     </figure>
+
+    <h3 class="title is-4 sub-step">Partial observability requires better history exploitation</h3>
+    <div class="content has-text-justified">
+      <p>
+        Removing the hand camera from <i>StackCube</i> hides the cube during grasping and placing. All methods drop, but the ranking holds:
+        the STA variants reach 30.0% and 30.7%, the vanilla Transformer 25.0%, and the methods that compress history into a fixed-size state fall below 16%.
+      </p>
+    </div>
+    <figure class="figure figure-mid">
+      <img src="static/images/main_results_stack_po.webp" alt="Partial observability" loading="lazy">
+      <figcaption><i>StackCube</i> without the hand camera.</figcaption>
+    </figure>
+    
+    <h3 class="title is-4 sub-step">Ablation of the history</h3>
+    <div class="content has-text-justified">
+      <p>
+        Shortening the history given at inference to a model trained with the full 16-step window lowers success rate only modestly.
+        With no history at all, it matches the memoryless baseline instead of falling below it.
+      </p>
+    </div>
     <figure class="figure">
-      <img src="static/images/attention_analysis5.webp" alt="Attention pattern analysis on PegInsertionSide" loading="lazy">
-      <figcaption>State-transition scores at four phases of a <i>PegInsertionSide</i> trajectory. In the recovery phase high scores extend to earlier steps of the window, a pattern the baseline Transformers do not show.</figcaption>
+      <img src="static/images/ablation_history.webp" alt="History length" loading="lazy">
+      <figcaption>Success rate of <b>Transformer w/ STA</b> versus the history supplied at inference; stars mark models trained with that shorter window.</figcaption>
     </figure>
   </div>
 </section>
 
-<section class="section" id="BibTeX">
+<!-- ============================== bibtex ============================== -->
+<section class="section band" id="BibTeX">
   <div class="container is-max-desktop content">
     <h2 class="title">BibTeX</h2>
     <div class="bibtex-wrap">
       <button class="button is-small is-rounded copy-btn" id="copy-bib"><span class="icon"><i class="far fa-copy"></i></span><span>Copy</span></button>
 <pre><code id="bibtex">@article{minelli2026sta,
   title   = {State Transition Attention for Temporally-Aware Policy Learning in Robotic Manipulation},
-  author  = {Minelli, Giovanni and Turrisi, Giulio and Barasuol, Victor and Semini, Claudio},
+  author  = {Minelli, Giovanni and Turrisi, Giulio and Amatucci, Lorenzo and Barasuol, Victor and Semini, Claudio},
   journal = {Transactions on Machine Learning Research},
   issn    = {2835-8856},
   year    = {2026},
-  url     = {https://openreview.net/forum?id=XXXX}
+  url     = {https://openreview.net/forum?id=TW6LI34rOs}
 }</code></pre>
     </div>
   </div>

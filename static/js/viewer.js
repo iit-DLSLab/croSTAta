@@ -1,4 +1,4 @@
-// Interactive viewer of STA's state-transition scores along a rollout.
+// Interactive explorer of STA's state-transition scores along a rollout.
 // Assets are produced by tools/build_attention_assets.py into static/attention/.
 (function () {
   const BASE = 'static/attention/';
@@ -8,13 +8,11 @@
   const el = (id) => document.getElementById(id);
   const pad = (i) => String(i).padStart(3, '0');
 
-  const state = { manifest: null, task: null, frame: 0, layer: 'all', playing: false, speed: 1, timer: null, loadToken: 0 };
+  const state = { manifest: null, task: null, frame: 0, layer: 3, playing: false, speed: 1, timer: null, loadToken: 0 };
   const cache = new Map();     // url -> HTMLImageElement (kept so the browser keeps them decoded)
 
-  const urls = (task, i) => ({
-    sim: `${BASE}${task.slug}/frame_${pad(i)}.webp`,
-    layers: Array.from({ length: state.manifest.layers }, (_, k) => `${BASE}${task.slug}/l${k}_${pad(i)}.webp`),
-  });
+  const simUrl = (task, i) => `${BASE}${task.slug}/frame_${pad(i)}.webp`;
+  const layerUrl = (task, k, i) => `${BASE}${task.slug}/l${k}_${pad(i)}.webp`;
 
   function load(url) {
     if (cache.has(url)) return cache.get(url).ready;
@@ -25,14 +23,16 @@
     return img.ready;
   }
 
-  // Preload every frame of the active task, nearest frames first, and report progress.
-  async function preloadTask(task) {
+  // Preload the active task: sim frames and the selected layer first, the other layers after.
+  async function preloadTask() {
     const token = ++state.loadToken;
+    const task = state.task;
     const order = [];
-    for (let d = 0; d < task.frames; d++) {
-      const i = (state.frame + d) % task.frames;
-      const u = urls(task, i);
-      order.push(u.sim, ...u.layers);
+    const near = (d) => (state.frame + d) % task.frames;
+    for (let d = 0; d < task.frames; d++) order.push(simUrl(task, near(d)), layerUrl(task, state.layer, near(d)));
+    for (let k = 0; k < state.manifest.layers; k++) {
+      if (k === state.layer) continue;
+      for (let d = 0; d < task.frames; d++) order.push(layerUrl(task, k, near(d)));
     }
     const bar = el('load-progress');
     bar.classList.remove('done');
@@ -50,29 +50,14 @@
     if (token === state.loadToken) bar.classList.add('done');
   }
 
-  function buildLayerColumn() {
-    const col = el('layer-col');
-    col.innerHTML = '';
-    const ks = state.layer === 'all' ? [...Array(state.manifest.layers).keys()] : [state.layer];
-    for (const k of ks) {
-      const panel = document.createElement('div');
-      panel.className = 'layer-panel';
-      panel.innerHTML = `<div class="layer-label">Layer ${k + 1}</div><img alt="Layer ${k + 1} state-transition scores" data-layer="${k}">`;
-      col.appendChild(panel);
-    }
-    el('viewer-body').className = `columns viewer-body ${state.layer === 'all' ? 'all' : 'single'}`;
-  }
-
   function render() {
     const task = state.task;
-    const u = urls(task, state.frame);
-    el('sim-img').src = u.sim;
-    el('layer-col').querySelectorAll('img[data-layer]').forEach((img) => {
-      img.src = u.layers[Number(img.dataset.layer)];
-    });
+    el('sim-img').src = simUrl(task, state.frame);
+    el('layer-img').src = layerUrl(task, state.layer, state.frame);
     el('slider').value = state.frame;
     el('frame-counter').textContent = `step ${state.frame} / ${task.frames - 1}`;
     el('sim-badge').textContent = `${task.name} · step ${state.frame}`;
+    el('layer-head').innerHTML = `<span class="tag-layer">Layer ${state.layer + 1}</span> ST Attention scores at step ${state.frame}`;
   }
 
   function setFrame(i) {
@@ -84,6 +69,7 @@
   function setPlaying(on) {
     state.playing = on;
     el('icon-play').className = on ? 'fas fa-pause' : 'fas fa-play';
+    el('arch').classList.toggle('playing', on);
     clearInterval(state.timer);
     if (on) state.timer = setInterval(() => setFrame(state.frame + 1), 1000 / (BASE_FPS * state.speed));
   }
@@ -94,13 +80,12 @@
     el('slider').max = state.task.frames - 1;
     el('task-tabs').querySelectorAll('li').forEach((li) => li.classList.toggle('is-active', li.dataset.slug === slug));
     render();
-    preloadTask(state.task);
+    preloadTask();
   }
 
-  function selectLayer(layer) {
-    state.layer = layer;
-    el('layer-buttons').querySelectorAll('.button').forEach((b) => b.classList.toggle('is-selected', b.dataset.layer === String(layer)));
-    buildLayerColumn();
+  function selectLayer(k) {
+    state.layer = k;
+    el('arch').querySelectorAll('.layer').forEach((g) => g.classList.toggle('sel', Number(g.dataset.layer) === k));
     if (state.task) render();
   }
 
@@ -115,16 +100,11 @@
     }
     el('task-tabs').appendChild(ul);
 
-    const lb = el('layer-buttons');
-    const options = [...Array(state.manifest.layers).keys()].map((k) => [k, `L${k + 1}`]).concat([['all', 'All layers']]);
-    for (const [val, label] of options) {
-      const b = document.createElement('button');
-      b.className = 'button is-small';
-      b.dataset.layer = String(val);
-      b.textContent = label;
-      b.addEventListener('click', () => selectLayer(val));
-      lb.appendChild(b);
-    }
+    el('arch').querySelectorAll('.layer').forEach((g) => {
+      const k = Number(g.dataset.layer);
+      g.addEventListener('click', () => selectLayer(k));
+      g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { selectLayer(k); e.preventDefault(); e.stopPropagation(); } });
+    });
 
     el('slider').addEventListener('input', (e) => { setPlaying(false); setFrame(Number(e.target.value)); });
     el('btn-play').addEventListener('click', () => setPlaying(!state.playing));
@@ -132,7 +112,7 @@
     el('btn-next').addEventListener('click', () => { setPlaying(false); setFrame(state.frame + 1); });
     el('speed').addEventListener('change', (e) => { state.speed = Number(e.target.value); if (state.playing) setPlaying(true); });
 
-    // Keyboard shortcuts only while the viewer is on screen, and not while typing in a control.
+    // Keyboard shortcuts only while the explorer is on screen, and not while typing in a control.
     let visible = false;
     new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }, { threshold: 0.25 }).observe(el('viewer-root'));
     document.addEventListener('keydown', (e) => {
@@ -140,6 +120,7 @@
       if (e.key === 'ArrowRight') { setPlaying(false); setFrame(state.frame + 1); e.preventDefault(); }
       else if (e.key === 'ArrowLeft') { setPlaying(false); setFrame(state.frame - 1); e.preventDefault(); }
       else if (e.key === ' ') { setPlaying(!state.playing); e.preventDefault(); }
+      else if (/^[1-9]$/.test(e.key) && Number(e.key) <= state.manifest.layers) { selectLayer(Number(e.key) - 1); }
     });
   }
 
@@ -158,7 +139,7 @@
     initBibtexCopy();
     state.manifest = await (await fetch(BASE + 'manifest.json')).json();
     buildControls();
-    selectLayer('all');
+    selectLayer(state.manifest.layers - 1);   // last layer, as analysed in the paper
     selectTask(state.manifest.tasks[0].slug);
   }
 
